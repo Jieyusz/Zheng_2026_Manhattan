@@ -29,6 +29,8 @@ import numpy as np
 import pandas as pd
 from matplotlib.collections import LineCollection
 from collections import defaultdict
+# Style tiers, so these widths stop being bare numbers (see plot_constants).
+from manhattan_maze.plot_constants import LW_TRAJECTORY
 
 
 def df_condense_consecutive_repeats(df, column_name):
@@ -95,14 +97,15 @@ def add_turn_at_hole(pre_turn, post_turn, hole_list):
     return add_tile
 
 
-def generate_cell_sequence_df(cell_by_frame_df, min_frame_per_cell, drop_low_likelihood=True,
-                              drop_outside_ROIs=True):
+def generate_cell_sequence_df(cell_by_frame_df, min_frame_per_cell):
     """
     Convert a per-frame cell annotation dataframe into a cell-sequence dataframe.
 
-    Filters out low-likelihood and outside-ROI frames, then condenses consecutive
-    identical cell labels into (in_frame, out_frame) rows and removes transitions
-    shorter than ``min_frame_per_cell``.
+    Frames labelled ``"low_likelihood"`` (DLC confidence below threshold) or
+    ``"outside_ROIs"`` (the animal tracked outside the maze -- in practice water-port
+    mistracking) are always dropped. Consecutive identical cell labels are then
+    condensed into (in_frame, out_frame) rows and occupancies shorter than
+    ``min_frame_per_cell`` removed.
 
     Parameters
     ----------
@@ -112,10 +115,6 @@ def generate_cell_sequence_df(cell_by_frame_df, min_frame_per_cell, drop_low_lik
     min_frame_per_cell : int
         Minimum number of frames a cell occupancy must span to be retained.
         Shorter occupancies are dropped before a second de-duplication pass.
-    drop_low_likelihood : bool, default True
-        If True, remove rows where ``cell`` contains ``"low_likelihood"``.
-    drop_outside_ROIs : bool, default True
-        If True, remove rows where ``cell`` contains ``"outside_ROIs"``.
 
     Returns
     -------
@@ -124,16 +123,9 @@ def generate_cell_sequence_df(cell_by_frame_df, min_frame_per_cell, drop_low_lik
         Each row is one contiguous cell occupancy episode surviving all filters.
     """
 
-    # It could be that the mice went outside the maze
-    if drop_low_likelihood or drop_outside_ROIs:
-        # old way of processing the data
-        pattern = "low_likelihood" if drop_low_likelihood else ""
-        pattern += "|" if drop_low_likelihood and drop_outside_ROIs else ""
-        pattern += "outside_ROIs" if drop_outside_ROIs else ""
-
-        o_temp_df = cell_by_frame_df[~cell_by_frame_df.cell.str.contains(pattern)].reset_index(drop=True)
-    else:
-        o_temp_df = cell_by_frame_df
+    # Untrackable frames: low DLC confidence, or the animal apparently outside the maze.
+    o_temp_df = cell_by_frame_df[
+        ~cell_by_frame_df.cell.str.contains("low_likelihood|outside_ROIs")].reset_index(drop=True)
 
     # test function on finding in frame and out frame
     in_fr_df, out_fr_df = df_condense_consecutive_repeats(o_temp_df, "cell")
@@ -180,37 +172,6 @@ def bouts_to_tiles_format(cs_df):
     tile_df = tile_df.drop(columns=["cell"])
     return tile_df
 
-
-def tiles_to_bouts_format(tile_df):
-    """
-    Collapse a tile dataframe back to bout (cell-sequence) format.
-
-    Inverse of :func:`bouts_to_tiles_format`.  Reconstructs a ``cell`` column
-    from ``x`` and ``y`` columns, de-duplicates consecutive repeated cells, and
-    removes the per-tile spatial columns.
-
-    Parameters
-    ----------
-    tile_df : pd.DataFrame
-        Tile dataframe with columns ``x`` (int), ``y`` (int), ``z`` (int),
-        ``tile`` (int), ``in_frame`` (int), ``out_frame`` (int).
-
-    Returns
-    -------
-    pd.DataFrame
-        Bout-format dataframe with columns ``in_frame``, ``out_frame``, and
-        ``discrete_loc`` (tuple of int).  Spatial columns are dropped.
-    """
-    bout_df = tile_df.copy()
-    bout_df["cell"] = tile_df.apply(lambda t: f"{t.x}-{t.y}", axis=1)
-    bout_df["discrete_loc"] = bout_df.cell.apply(
-            lambda x: tuple(int(coord) for coord in x.split('-')))
-    # remove repeated from previous discrete loc
-    first_row, last_row = df_condense_consecutive_repeats(bout_df, "cell")
-    new_df = first_row.reset_index(drop=True)
-    new_df = new_df.drop(columns=["x", "y", "z", "tile", "cell", "out_frame"])
-    new_df["out_frame"] = last_row["out_frame"]
-    return new_df
 
 
 def format_sessions_with_tiles(sessions):
@@ -392,8 +353,8 @@ def make_line_segments(x, y):
     return segments
 
 
-def make_colorline(x, y, z=None, ax=None, cmap=plt.get_cmap('viridis'), norm=plt.Normalize(0.0, 1.0),
-                   linewidth=3, alpha=1.0, color=None, **linekwargs):
+def make_colorline(x, y, z=None, ax=None, cmap=plt.get_cmap('viridis'),
+                   linewidth=LW_TRAJECTORY, alpha=1.0, color=None, **linekwargs):
     """
     Plot a polyline whose segments are colored by a scalar array.
 
@@ -408,9 +369,7 @@ def make_colorline(x, y, z=None, ax=None, cmap=plt.get_cmap('viridis'), norm=plt
     ax : matplotlib.axes.Axes, optional
         Axes to draw on; defaults to the current axes.
     cmap : matplotlib.colors.Colormap, default plt.get_cmap('viridis')
-        Colormap applied when ``color`` is not given.
-    norm : matplotlib.colors.Normalize, default Normalize(0, 1)
-        Normalization for mapping ``z`` values to the colormap.
+        Colormap applied when ``color`` is not given.  ``z`` is normalized to [0, 1].
     linewidth : float, default 3
         Width of the line segments in points.
     alpha : float, default 1.0
@@ -441,7 +400,8 @@ def make_colorline(x, y, z=None, ax=None, cmap=plt.get_cmap('viridis'), norm=plt
         lc = LineCollection(segments, colors=[color]*len(x), linewidth=linewidth, alpha=alpha, **linekwargs)
 
     elif cmap is not None:
-        lc = LineCollection(segments, array=z, cmap=cmap, norm=norm, linewidth=linewidth, alpha=alpha, **linekwargs)
+        lc = LineCollection(segments, array=z, cmap=cmap, norm=plt.Normalize(0.0, 1.0),
+                            linewidth=linewidth, alpha=alpha, **linekwargs)
 
     else:
         raise ValueError("Either color or cmap must be specified")
@@ -583,21 +543,6 @@ def get_allocentric_turns(tiles_seq, holes, tolerance=0):
 def get_hole_decisions(tiles_seq, holes):
     """
     Return ``(hole, direction)`` for the decision made at EVERY hole crossing.
-
-    Unlike :func:`get_allocentric_turns`, which records a hole only where the
-    trajectory *changes* direction (a turn), this records the chosen heading at
-    every crossing of a hole — including straight-through passes. It is the mouse's
-    decision (allocentric action) at each hole, the signal a turn-based RL agent
-    trains on.
-
-    Consecutive identical tiles are collapsed first; the direction is the heading
-    from the hole toward the next distinct tile
-    (:func:`get_vector_allocentric_direction`). Endpoints of ``tiles_seq`` are not
-    scored (a hole must have both a predecessor and a successor), so pad the
-    sequence with virtual home/goal tiles exactly as
-    :meth:`trajectory.Bout.get_allocentric_turns` does to score the first/last
-    holes.
-
     Parameters
     ----------
     tiles_seq : list of tuple[int, int]
@@ -696,31 +641,6 @@ def allocentric_turns_with_approach(tiles_seq, holes, tolerance=0):
     return turns
 
 
-def opposite_direction(direction):
-    """
-    Return the opposite cardinal direction.
-
-    Parameters
-    ----------
-    direction : {'N', 'S', 'E', 'W'}
-        Input allocentric direction.
-
-    Returns
-    -------
-    {'N', 'S', 'E', 'W', None}
-        Opposite direction, or None for unrecognized input.
-    """
-    if direction == 'N':
-        return 'S'
-    elif direction == 'S':
-        return 'N'
-    elif direction == 'E':
-        return 'W'
-    elif direction == 'W':
-        return 'E'
-    else:
-        return None
-
 
 def moving_average(x, window_size, mode="valid"):
     """
@@ -743,22 +663,6 @@ def moving_average(x, window_size, mode="valid"):
     np.ndarray
         Smoothed signal.  Length depends on ``mode``.
 
-    Notes
-    -----
-    NaN-robust normalized convolution: NaNs are excluded from each window and every
-    position is divided by the count of valid samples actually in its window (not by the
-    full ``window_size``).  This both ignores isolated NaNs and avoids the edge dampening
-    that fixed-divisor smoothing produces near the start/end.  Positions whose window has
-    no valid sample are NaN.
-
-    ``mode='valid'`` is the default because a truncated end window rests on as few as half
-    the samples of an interior one, which makes the first and last points swing enough to
-    read as a spurious hook.  **Callers must align x themselves**: output position ``j``
-    corresponds to input position ``j + (window_size - 1) // 2``, so plot against
-    ``np.arange(len(out)) + (window_size - 1) // 2`` (see
-    :func:`~manhattan_maze.plot_behavior.plot_individual_memory`, which draws its width-5
-    average against ``xs[2:-2]``).  Pass ``mode='same'`` when equal input/output length
-    matters more than dropping under-supported ends.
     """
     x = np.asarray(x, dtype=float)
     kernel = np.ones(window_size)
@@ -792,45 +696,8 @@ def drop_unnamed_column(df):
     return df
 
 
-def split_dataframe(df, column, anchors):
-    """
-    Split a DataFrame into sub-DataFrames at rows matching anchor values.
 
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Input dataframe.
-    column : str
-        Column to scan for anchor values.
-    anchors : list
-        Values in ``column`` that mark split points.  Each anchor row begins a
-        new sub-dataframe; the row itself is included in the sub-dataframe that
-        starts at that anchor.
-
-    Returns
-    -------
-    list of pd.DataFrame
-        Sub-DataFrames between consecutive anchor positions.  Empty slices are
-        dropped.  Each sub-DataFrame has a reset index.
-    """
-    # Find indices where column value is in the anchors list
-    split_indices = df.index[df[column].isin(anchors)].tolist()
-
-    # Add start and end indices
-    split_indices = [0] + split_indices + [len(df)]
-
-    # Create sub-dataframes
-    # issues here: the bouts don't start and end at the same locations, and the traverse function falls apart
-    dataframes = [df.iloc[split_indices[i]: split_indices[i + 1]].reset_index(drop=True)
-                  for i in range(len(split_indices) - 1)]
-
-    # Remove empty DataFrames (e.g., when an anchor appears at the beginning)
-    dataframes = [df_part for df_part in dataframes if not df_part.empty]
-
-    return dataframes
-
-
-def extract_array(data_list, size, align_tail=False):
+def extract_array(data_list, size):
     """
     Stack a list of 1-D arrays into a 2-D NaN-padded array.
 
@@ -839,11 +706,8 @@ def extract_array(data_list, size, align_tail=False):
     data_list : list of array-like
         Each element is a 1-D sequence.  May be shorter than ``size``.
     size : int
-        Length of each row in the output array.  Values beyond an element's
-        length are filled with NaN.
-    align_tail : bool, default False
-        If True, align each sequence to the right (tail) of its row;
-        leading entries are NaN.  If False, align to the left (head).
+        Length of each row in the output array.  Sequences are left-aligned
+        (head) and padded to ``size`` with NaN.
 
     Returns
     -------
@@ -854,16 +718,58 @@ def extract_array(data_list, size, align_tail=False):
     for i, df in enumerate(data_list):
         # use the shortest length to avoid data error
         length = min(len(df), size)
-        if align_tail:
-            data_array[i, -length:] = df[-length:]
-        else:
-            data_array[i, :length] = df[:length]
+        data_array[i, :length] = df[:length]
     return data_array
+
+
+def drop_empty_rows(arr):
+    """
+    Drop all-NaN rows so a padded array's row count reports the effective n.
+
+    Parameters
+    ----------
+    arr : np.ndarray, shape (n_sessions, size)
+        2-D float array, typically the output of :func:`extract_array`, with one row per
+        session/animal and NaN padding where a sequence was shorter than ``size``.
+
+    Returns
+    -------
+    np.ndarray, shape (n_with_data, size)
+        The same array with every entirely-NaN row removed.  Column count is unchanged.
+    """
+    return arr[~np.isnan(arr).all(axis=1)]
+
+
+def drop_incomplete_rows(arr):
+    """
+    Drop rows with any NaN so a padded array's row count reports listwise-complete n.
+
+    Counterpart to :func:`drop_empty_rows`, which removes only *entirely* NaN rows.
+    Use this where a row is only comparable when every column is scored -- e.g. a
+    per-animal mean over the three Mask-D similarity groups, where an animal with a
+    single traverse pair is scored on $J_{O,H'}$ alone (the systematically lowest
+    group) and would otherwise be averaged against animals scored on all three.
+
+    Parameters
+    ----------
+    arr : np.ndarray, shape (n_sessions, size)
+        2-D float array with one row per session/animal and NaN where a value is
+        missing or undefined.
+
+    Returns
+    -------
+    np.ndarray, shape (n_complete, size)
+        The same array with every row containing a NaN removed.  Column count is
+        unchanged.
+    """
+    return arr[~np.isnan(arr).any(axis=1)]
 
 
 def map_array_based_on_ref(ref, original):
     """
     Map array values to their sorted positions in a reference array.
+
+    Not called by the figure pipeline; used by ``notebooks/2510_whiteboard.ipynb``.
 
     Finds where each element of ``original`` falls in the sorted ordering of
     ``ref``, and returns the original (unsorted) indices of those positions.
@@ -926,6 +832,8 @@ def condense_by_location(sequence):
     """
     Group all (location, turn) pairs by location using a defaultdict.
 
+    Not called by the figure pipeline; retained as the reference implementation exercised by ``tests/test_condense_functions.py``.
+
     Unlike :func:`condense_by_temporal`, each location appears only once and all
     turns at that location are aggregated regardless of visit order.
 
@@ -951,6 +859,8 @@ def condense_by_location(sequence):
 def look_up_segment_indices(seq, start, end=None):
     """
     Find (start_idx, end_idx) index pairs for segments in a (possibly nested) sequence.
+
+    Not called by the figure pipeline; used by ``notebooks/2510_whiteboard.ipynb``.
 
     Parameters
     ----------
@@ -1001,7 +911,7 @@ def look_up_segment_indices(seq, start, end=None):
 
 def to_traverse_number(traverse_idx):
     """
-    Convert a 0-based internal traverse index to the 1-based manuscript number (C8).
+    Convert a 0-based internal traverse index to the 1-based manuscript number.
 
     Parameters
     ----------

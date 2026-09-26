@@ -1,11 +1,7 @@
 """
 Trajectory data objects for the Manhattan Maze pipeline.
 
-This module holds the three nested data containers that represent one animal's
-recorded behaviour, independent of how that behaviour is loaded or quality-
-controlled (loading/QC lives in :mod:`manhattan_maze.data_loader`).
-
-Terminology (C9 — used consistently across docstrings and column names)
+Terminology (used consistently across docstrings and column names)
 ----------------------------------------------------------------------
 - **session** : one full recording under a single fixed mask configuration.
   Represented by :class:`Session`.
@@ -27,7 +23,6 @@ Indexing conventions
   generic loop variable here.
 """
 
-import warnings
 from collections import Counter
 from copy import deepcopy
 
@@ -36,31 +31,8 @@ import numpy as np
 import pandas as pd
 
 from manhattan_maze import utils, plot_utils
-
-
-# Why each deprecated turn-error scoring is inaccurate (keyed by `include` mode).
-_DEPRECATED_INCLUDE_REASONS = {
-    "approach": (
-        "pools every crossing, so the denominator is endogenous: reversals re-cross the "
-        "same decision holes and inflate both numerator and denominator, counting correlated "
-        "re-decisions of one hole as independent trials"
-    ),
-    "all": (
-        "counts forced errors from wrong-corridor approaches (crossings where the correct "
-        "direction is unreachable), which inflates the rate"
-    ),
-}
-
-
-def _warn_deprecated_include(mode):
-    """Warn that a deprecated turn-error scoring mode is inaccurate."""
-    warnings.warn(
-        f"include={mode!r} turn error rate is deprecated: it {_DEPRECATED_INCLUDE_REASONS[mode]}. "
-        f"Use include='first' (the default): one first-decision trial per decision hole, "
-        f"approach-conditioned, with an exact chance level of 0.5.",
-        DeprecationWarning,
-        stacklevel=3,
-    )
+# Style tiers, so these widths stop being bare numbers (see plot_constants).
+from manhattan_maze.plot_constants import LW_DATA, LW_TRAJECTORY
 
 
 class Trajectory:
@@ -126,17 +98,6 @@ class Trajectory:
         filtered_sessions = [session.filter(criteria) for session in self.sessions]
         return Trajectory(sessions=filtered_sessions, name=self.name)
 
-    def count_bouts(self):
-        """
-        Count the total number of bouts across all sessions in the trajectory.
-
-        Returns
-        -------
-        int
-            Sum of bout counts over every session.
-        """
-        return sum([len(session) for session in self.sessions])
-
     def __getitem__(self, idx):
         """Return the ``idx``-th :class:`Session` (0-based)."""
         return self.sessions[idx]
@@ -155,18 +116,12 @@ class Session:
     """
     One recording session under a single mask configuration.
 
-    A session owns an ordered list of :class:`Bout` objects (``self.bouts``), the
-    :class:`~manhattan_maze.mask.Mask` used during the session, and the session's
-    frame bounds. Index it to retrieve a bout: ``session[bout_idx]`` returns the
-    ``bout_idx``-th :class:`Bout` (0-based).
-
     Notes
     -----
     - A session uses exactly one mask for its entire duration.
     - ``self.bouts`` holds the segmented bouts (renamed from the former
-      ``self.self``, R10).
-    - ``self.reward_interval_seconds`` holds inter-reward intervals in **seconds**
-      (C7/R3). The deprecated alias ``self.rwd_int_array`` returns the same array.
+      ``self.self``).
+    - ``self.reward_interval_seconds`` holds inter-reward intervals in **seconds**. The deprecated alias ``self.rwd_int_array`` returns the same array.
     """
     def __init__(self, bouts_list, mask=None, idx=None, trajectory=None, first_frame=None, last_frame=None, FPS=None, name=None):
         self.mask = mask # Mask used in this session
@@ -180,16 +135,6 @@ class Session:
                       for bout_idx, bout in enumerate(bouts_list) if len(bout)>1] # segmented bouts, must be provided as a list of bout-format content
         self.reward_interval_seconds = self.extract_rwd_intervals_array(trajectory.rwd_df, end_frame_window=None) # units: seconds
         self._n_rewards = len(self.reward_interval_seconds) # number of rewards based on LED data.
-
-    @property
-    def rwd_int_array(self):
-        """
-        Deprecated alias for :attr:`reward_interval_seconds` (units: **seconds**).
-
-        Retained for one release (R3/C7) so existing scripts keep working; new
-        code, exports, and plot labels must use ``reward_interval_seconds``.
-        """
-        return self.reward_interval_seconds
 
     def __getitem__(self, idx):
         """Return the ``idx``-th :class:`Bout` (0-based)."""
@@ -229,7 +174,7 @@ class Session:
 
     def slice(self, start=None, end=None):
         """
-        Return a new Session containing bouts ``[start:end]`` (by bout index).
+        Return a new Session containing bouts ``[start:end]` (by bout index).
 
         Parameters
         ----------
@@ -361,46 +306,6 @@ class Session:
                 df_list.append(corridors_df)
             return pd.concat(df_list)
 
-    def concat_allocentric_turn_seq(self, **kwargs):
-        """
-        Concatenate the allocentric turn sequence over all bouts in the session.
-
-        Parameters
-        ----------
-        **kwargs
-            Forwarded to :meth:`Bout.get_allocentric_turns` (e.g. ``tolerance``).
-
-        Returns
-        -------
-        list of tuple
-            Ordered ``(hole, direction)`` pairs, where direction is one of
-            ``'N'``, ``'S'``, ``'E'``, ``'W'`` (allocentric).
-        """
-        turn_seq = []
-        for bout in self.bouts:
-            turn_seq.extend(bout.get_allocentric_turns(**kwargs))
-        return turn_seq
-
-    def concat_egocentric_turn_seq(self, **kwargs):
-        """
-        Concatenate the egocentric turn sequence over all bouts in the session.
-
-        Parameters
-        ----------
-        **kwargs
-            Forwarded to :meth:`Bout.get_egocentric_turns`.
-
-        Returns
-        -------
-        list of tuple
-            Ordered ``(hole, turn)`` pairs, where turn is ``'L'``, ``'R'``,
-            ``'B'`` or ``None`` (egocentric).
-        """
-        turn_seq = []
-        for bout in self.bouts:
-            turn_seq.extend(bout.get_egocentric_turns(**kwargs))
-        return turn_seq
-
     def get_traverse_indices(self):
         """
         Return the bout indices of outbound and homebound traverses.
@@ -440,9 +345,9 @@ class Session:
             Signature ``f(mat1, mat2, n_guaranteed_transitions) → float``.
             Default is :func:`utils.transition_vec_similarity`.
         n_guaranteed_transitions : int or None
-            Correction subtracted from both intersection and union (R15).
+            Correction subtracted from both intersection and union.
             If None, reads ``self.mask.n_guaranteed_transitions_for_adjusted_jaccard``
-            (set to 3 on MaskDSpecial, 0 on all other masks).
+            (3 for Mask D, 0 for all other masks).
 
         Returns
         -------
@@ -450,9 +355,7 @@ class Session:
             Similarity matrix; None if there are no H→O traverses.
         """
         if n_guaranteed_transitions is None:
-            n_guaranteed_transitions = getattr(
-                self.mask, "n_guaranteed_transitions_for_adjusted_jaccard", 0
-            )
+            n_guaranteed_transitions = self.mask.n_guaranteed_transitions_for_adjusted_jaccard
         ho_indices, oh_indices = self.get_traverse_indices()
         ho_bouts = [self.bouts[i] for i in ho_indices]
         oh_bouts = [self.bouts[i] for i in oh_indices]
@@ -469,17 +372,12 @@ class Session:
                                                         n_guaranteed_transitions)
         return sim_matrix
 
-    def get_three_traverse_similarity_matrix(self, similarity_function=utils.transition_vec_similarity,
-                                             n_guaranteed_transitions=None):
+    def get_three_traverse_similarity_matrix(self):
         """
         Compute H→O self-sim, O→H self-sim, and cross-direction similarity matrices.
 
         Parameters
         ----------
-        similarity_function : callable
-            Same as in :meth:`get_traverse_similarity_matrix`.
-        n_guaranteed_transitions : int or None
-            Same as in :meth:`get_traverse_similarity_matrix`.
 
         Returns
         -------
@@ -488,10 +386,8 @@ class Session:
             $J_{O,O}$ (outbound self), $J_{H,H}$ (homebound self), and
             $J_{O,H'}$ (outbound vs. reversed-homebound cross).
         """
-        if n_guaranteed_transitions is None:
-            n_guaranteed_transitions = getattr(
-                self.mask, "n_guaranteed_transitions_for_adjusted_jaccard", 0
-            )
+        similarity_function = utils.transition_vec_similarity
+        n_guaranteed_transitions = self.mask.n_guaranteed_transitions_for_adjusted_jaccard
         ho_indices, oh_indices = self.get_traverse_indices()
         ho_bouts = [self.bouts[i] for i in ho_indices]
         oh_bouts = [self.bouts[i] for i in oh_indices]
@@ -508,32 +404,6 @@ class Session:
             n_guaranteed_transitions=n_guaranteed_transitions,
         )
         return j_oo, j_hh, j_oh_prime
-
-    def get_time_in_corridors(self, corridor_order=None):
-        """
-        Time spent in each corridor during the session.
-
-        Parameters
-        ----------
-        corridor_order : list of int or None
-            Corridor indices to report, in order [corridor index 0-21]. Defaults
-            to the mask's outbound shortest-path corridor order.
-
-        Returns
-        -------
-        np.ndarray, shape (len(corridor_order),)
-            Total time in each corridor in **seconds** (NaN never assigned; zero
-            for unvisited corridors after summation).
-        """
-        corridors_df = self.concat_corridors_df()
-        if corridor_order is None: # use outbound shortest path as default
-            corridor_order = self.mask.corridors_shortest_path
-        # find the time spent in each corridor
-        time_in_cor = np.full(len(corridor_order), np.nan)
-        for corridor_idx, c in enumerate(corridor_order):
-            sub_df = corridors_df[corridors_df.corridor == c]
-            time_in_cor[corridor_idx] = np.sum(sub_df.out_frame - sub_df.in_frame) / self.FPS
-        return time_in_cor
 
     def get_transition_matrix(self, unit="corridor", normalize=True):
         """
@@ -594,10 +464,9 @@ class Session:
             ``"error"`` [rate or count], transition-matrix variants,
             ``"unique corridors"``, ``"corridor transitions"``,
             ``"egocentric turns"``, ``"allocentric turns"``.
-            ``"turn error rate"`` defaults to the canonical first-decision-per-hole
-            approach-conditioned rate (chance 0.5); including ``"all"``/``"approach"``
-            in the unit string selects the deprecated pooled scoring. ``"error rate
-            by hole"`` is the approach-conditioned all-visits per-hole map.
+            ``"turn error rate"`` is the canonical first-decision-per-hole
+            approach-conditioned rate (chance 0.5). ``"error rate by hole"`` is
+            the approach-conditioned all-visits per-hole map.
         **kwargs
             Forwarded to the per-bout method selected by ``unit``.
 
@@ -615,13 +484,6 @@ class Session:
         stat_fn = self._BOUT_STAT_FNS.get(unit)
         if stat_fn is not None:
             return [stat_fn(b, kwargs) for b in self]
-
-        # Families whose behaviour is derived from substrings of `unit`. Order is
-        # preserved from the original chain: the tile/corridor-error alias is
-        # matched before the generic "error" branch.
-        # Graph errors (tiles or corridors): count by default, per-step rate when the unit
-        # ends in "rate". Matched before the generic "error" branch so the rate variants do
-        # not fall through to the turn/hole count_error path.
         if unit in ("tile error", "corridor error", "tile error rate", "corridor error rate"):
             kwargs["unit"] = "tile" if "tile" in unit else "corridor"
             kwargs["error_type"] = "rate" if "rate" in unit else "count"
@@ -632,10 +494,7 @@ class Session:
             return np.array(bout_data).T
         if "error" in unit and "hole" not in unit: # error rate/count from decisions at holes
             kwargs["unit"] = "turn" if "turn" in unit else "null" # more features can be added here
-            # Default is the canonical first-decision-per-hole approach-conditioned rate;
-            # "all"/"approach" in the unit string select the deprecated pooled modes (each
-            # emits a DeprecationWarning).
-            kwargs["include"] = "all" if "all" in unit else "approach" if "approach" in unit else "first"
+            # Scored as the canonical first-decision-per-hole approach-conditioned rate.
             kwargs["error_type"] = "rate" if "rate" in unit else "count"
             return [b.count_error(**kwargs) for b in self]
         if "transition matrix" in unit: # transition matrix per bout (tiles or corridors)
@@ -814,7 +673,7 @@ class Session:
         return np.array(choice_ratio_list)
 
 
-    def get_binned_hist(self, bw=3, tm=180, unit="tile"):
+    def get_binned_hist(self, bw=3, tm=180):
         """
         Histogram of step times (in-maze time) for speed estimation.
 
@@ -824,8 +683,6 @@ class Session:
             Bin width in **seconds**.
         tm : float, default 180
             Maximum time to bin in **seconds**.
-        unit : {"tile", "corridor"}, default "tile"
-            Which step sequence to histogram.
 
         Returns
         -------
@@ -844,10 +701,8 @@ class Session:
         manhattan_maze.plot_data.get_step_times_data : builds the step-time point process.
         manhattan_maze.plot_behavior.binned_step_counts : does the binning.
         """
-        # in_maze_end_s is left at inf: this method never clamped tm to the in-maze end
-        # (plot_speed did), and delegating must not quietly add that clamp.
         return plot_utils.binned_step_counts(
-            utils.get_step_times_data(self, unit=unit)["step_time_s"].to_numpy(dtype=float),
+            utils.get_step_times_data(self, unit="tile")["step_time_s"].to_numpy(dtype=float),
             session_span_s=(self.last_frame - self.first_frame) / self.FPS,
             in_maze_end_s=np.inf, bw=bw, tm=tm)
 
@@ -889,74 +744,8 @@ class Session:
             in_maze_end_s=np.cumsum(self.get_bout_stats(unit="duration"))[-1],
             bw=bw, tm=tm, unit=unit, plot_hist=plot_hist, **kwargs)
 
-    def plot_transition_correctness(self, ax, start_node=19, end_node=1, color="tab:blue", label=None,
-                                    reward_color="tab:red", window_size=10, random_val=20,
-                                    plot_rewards=True, mode="same", **line_kwargs):
-        """
-        Plot the moving average of the correctness of the transitions from start_node to end_node over the course of the session.
-
-        .. note::
-           **Unused (R9).** No caller anywhere in the repo (no ``gen_*``, ``plot_*``,
-           test, or notebook). Unlike the five published panel methods it was therefore
-           *not* split into a ``plot_data`` extractor + ``plot_utils`` renderer under R8,
-           so it still needs a live ``Session``. Delete it or give it a consumer.
-
-        :param ax:
-        :param start_node:
-        :param end_node:
-        :param color:
-        :param reward_color:
-        :param window_size:
-        :param random_val:
-        :param plot_rewards:
-        :param mode:
-        :param label: graph label
-        :param line_kwargs:
-        :return:
-        """
-        if label is None:
-            label = f"{start_node} to {end_node}"
-        traverse_indices = [b.idx for b in self.filter("traverse")] # this might be empty
-        corridor_transitions = self.get_bout_stats("corridor transitions")
-        selected_transitions = [[counter for counter in sub_list if counter[0] == start_node] for sub_list in
-                                corridor_transitions] # find all transitions starting from start_node
-        rewarded_transitions = [[0] * (len(sub_list) - 1) + [1] if k in traverse_indices else [0] * len(sub_list) for
-                                k, sub_list in enumerate(selected_transitions)] # mark which transitions are rewarded
-            # (the last transition in a traverse)
-        # plot a moving average of the chance of selecting the (19, 1)
-        # now flatten all transitions:
-        selected_transitions = [i for sub_list in selected_transitions for i in sub_list]
-        rewarded_transitions = [i for sub_list in rewarded_transitions for i in sub_list]
-        correct_transitions = [1 if counter[1] == end_node else 0 for counter in selected_transitions]
-        # plot moving average
-        if len(correct_transitions) == 0:
-            print("No transitions found")
-            return None, None,
-
-        av = utils.moving_average(correct_transitions, window_size=window_size, mode=mode)*100
-        xs = np.arange(len(av))+window_size//2 # center the x values
-        ax.plot(xs, av, color=color, label=label, **line_kwargs)
-        ax.set_ylim(bottom=0)
-        ax.set_ylabel("Average choice %")
-
-        if plot_rewards: # if plot rewards along with the number of transitions
-            # plot n rewards in the background
-            reward_counts = np.cumsum(rewarded_transitions)
-            ax.plot(np.arange(len(reward_counts)), reward_counts, color=reward_color, **line_kwargs, label="Rewards")
-
-        # add title:
-        ax.set_xlabel("N(transitions)")
-        ax.set_title(
-            f"{self.name}: {start_node} to {end_node}",
-            fontsize=plot_utils.TICK_SIZE)
-        if random_val is not None:
-            ax.axhline(y=random_val, color="black", linestyle="--", linewidth=0.5, zorder=20)
-            ax.text(x=xs[-1], y=random_val, s="random", ha="right", va="bottom", fontsize=plot_utils.TICK_SIZE, color="black", zorder=20)
-        ax.set_xlim(left=xs[0], right=xs[-1])
-        return ax
-
-    def plot_tile_distance_over_time(self, ax=None, figsize=None, reward_color="black", linewidth=1,
-                                     reference_frame=None, plot_bout_types=True, bout_type_color_dict=None):
+    def plot_tile_distance_over_time(self, ax=None,
+                                     reference_frame=None):
         """
         Plot distance-to-home over session time, one grey trace per bout.
 
@@ -964,20 +753,9 @@ class Session:
         ----------
         ax : matplotlib.axes.Axes or None, default None
             Axes to draw on; a new figure of ``figsize`` is created if None.
-        figsize : tuple or None, default None
-            Size of the created figure when ``ax`` is None.
-        reward_color : color spec or None, default "black"
-            Colour of the reward markers at traverse ends; falsy disables them.
-        linewidth : float, default 1
-            Trace line width.
         reference_frame : int or None, default None
             Time origin.  None uses this session's own ``first_frame``; pass the parent
             session's first frame to place a sliced segment on the full session's clock.
-        plot_bout_types : bool, default True
-            Shade each bout by type and annotate traverse numbers.
-        bout_type_color_dict : dict or None, default None
-            Bout-type to colour mapping; None uses
-            :data:`~manhattan_maze.plot_utils.bout_type_color_dict`.
 
         Returns
         -------
@@ -991,8 +769,8 @@ class Session:
         """
         return plot_utils.plot_tile_distance(
             ax, utils.get_tile_distance_data(self), reference_frame=reference_frame,
-            figsize=figsize, reward_color=reward_color, linewidth=linewidth,
-            plot_bout_types=plot_bout_types, bout_type_colors=bout_type_color_dict)
+            figsize=None, reward_color="black", linewidth=LW_DATA,
+            plot_bout_types=True, bout_type_colors=None)
 
 
     def get_average_step_matrix(self, maskd_special_params=None):
@@ -1003,26 +781,7 @@ class Session:
         average_steps = utils.get_average_step_matrix(corridors, corridor_order_indices)
         return average_steps
 
-    def plot_corridor_average_steps(self, ax, maskd_special_params=None, **kwargs):
-        # Unused (R9): reachable only from plot_behavior.plot_markov_comparisons_average_steps,
-        # which is exported in __all__ but never called. Like plot_transition_correctness it was
-        # therefore not split into an extractor + renderer pair under R8 and still needs a live
-        # Session. Delete both, or give them a consumer.
-        # plot session:
-        mask = self.mask
-        average_steps = self.get_average_step_matrix(maskd_special_params)
-        corridor_order_indices = maskd_special_params.plot_corridor_order if mask.name == "D" else mask.corridors_shortest_path
-        plot_utils.plot_steps_heatmap(ax, average_steps, corridor_order_indices,**kwargs)
-        if mask.name == "D":  # if the mask is D, add the bottlenecks and home/out markers
-            plot_utils.add_lines_to_matrix_plot(ax)
-            shortest_path_order = maskd_special_params.shortest_path_corridor_order
-            shortest_path_square_coordinates = [(x, shortest_path_order[i + 1]) for i, x in
-                                            enumerate(shortest_path_order[:-1])]
-            plot_utils.add_squares_to_matrix_plot(ax, shortest_path_square_coordinates, zorder=10)
-        ax.set_title(f"{self.name} Session {self.idx}", )
-
-    def plot_reward_interval_raster(self, ax, y_loc, color="black", markersize=10, y_increment=0.1,
-                                    reverse=False, plot_end=True):
+    def plot_reward_interval_raster(self, ax, y_loc, color="black"):
         """
         Plot this session's rewards as a raster along the in-maze clock.
 
@@ -1040,20 +799,6 @@ class Session:
             Row centre for this session's markers (e.g. an animal index).
         color : str, default "black"
             Marker colour (outbound fill / homebound edge).
-        markersize : float, default 10
-            Scatter marker size.
-        y_increment : float, default 0.1
-            Vertical offset separating the outbound row (``y_loc + y_increment``)
-            from the homebound row (``y_loc - y_increment``).
-        reverse : bool, default False
-            If True, shift the clock so ``t = 0`` sits at the *end* of the session
-            (all times become negative). Used to place a pre-swap session before a
-            swap at ``t = 0`` while the post-swap session runs in positive time.
-        plot_end : bool, default True
-            If True, draw a short vertical line marking the session end
-            (``times_in_maze[-1]``); if False, no line is drawn and ``end_line`` is
-            ``None``. Set False when several sessions share one row and only one
-            end marker is wanted.
 
         Returns
         -------
@@ -1068,8 +813,8 @@ class Session:
         manhattan_maze.plot_behavior.plot_reward_raster : the render half.
         """
         return plot_utils.plot_reward_raster(
-            ax, utils.get_reward_raster_data(self), y_loc, color=color, markersize=markersize,
-            y_increment=y_increment, reverse=reverse, plot_end=plot_end)
+            ax, utils.get_reward_raster_data(self), y_loc, color=color, markersize=10,
+            y_increment=0.1, reverse=False, plot_end=True)
 
     def get_correct_turns(self, *args, **kwargs):
         """
@@ -1118,7 +863,7 @@ class Session:
         Notes
         -----
         Units are **seconds**, not minutes. The previous code/comment labelled
-        this "minutes" but the formula divides only by FPS (C7/R3). The first
+        this "minutes" but the formula divides only by FPS. The first
         element is the gap from ``first_frame`` to the first LED frame.
         """
         # find all the flashes in the first bouts
@@ -1271,6 +1016,8 @@ class Bout:
     def get_coords(self):
         """
         Return per-tile maze coordinates.
+
+        Not called by the figure pipeline; used by ``scripts/video/generate_annotated_videos.py``.
 
         Returns
         -------
@@ -1513,34 +1260,6 @@ class Bout:
             end = len(self.bout_df)
         return Bout(self.bout_df[start:end], self.mask, self.idx, self.session, self.trajectory, self.FPS,)
 
-    def slice_by_frames(self, start_frame=None, end_frame=None):
-        """
-        Return a new Bout covering an absolute frame window.
-
-        Parameters
-        ----------
-        start_frame : int or None
-            First absolute video frame to include (default: bout start).
-        end_frame : int or None
-            Last absolute video frame to include (default: bout end).
-
-        Returns
-        -------
-        Bout
-            New bout over the rows whose frames fall in the window.
-        """
-        in_frames = self.bout_df['in_frame'].to_numpy()
-        out_frames = self.bout_df['out_frame'].to_numpy()
-        if start_frame is None:
-            start = 0
-        else:
-            start = np.searchsorted(in_frames, start_frame, side="left")
-        if end_frame is None:
-            end = len(self.bout_df)
-        else:
-            end = np.searchsorted(out_frames, end_frame, side="right")
-        return Bout(self.bout_df[start:end], self.mask, self.idx, self.session, self.trajectory, self.FPS,)
-
     def get_farthest_corridor(self, reverse=False, **kwargs):
         """
         Index and distance of the farthest corridor from the goal in the bout.
@@ -1600,7 +1319,7 @@ class Bout:
         -----
         The unnormalised boolean form is the input to
         :func:`utils.transition_vec_similarity` for the adjusted-Jaccard
-        retrace-similarity analysis (R15).
+        retrace-similarity analysis.
         """
         transition_counters = self.get_corridor_transitions()
         transition_matrix = np.zeros_like(self.mask.corridors_adj_mat, dtype=float)
@@ -1697,7 +1416,12 @@ class Bout:
             return xy_seq[-1] == self.mask.home_pos
 
     def is_sortie(self):
-        """Return True if the bout is a sortie (does not traverse port-to-port)."""
+        """Return True if the bout is a sortie (does not traverse port-to-port).
+
+        Not called by the figure pipeline; used by
+
+        ``notebooks/mask_d_pre_reward_sorties.ipynb`` and ``tests/test_forward_bias.py``.
+        """
         return not self.is_traverse()
 
     def get_allocentric_turns(self, tolerance=0):
@@ -1811,39 +1535,6 @@ class Bout:
             prev_dir = direction
         return egocentric_turns
 
-    def get_first_hole_dec_on_mask(self, tolerance=0):
-        """
-        First decision taken at each hole of the mask.
-
-        Parameters
-        ----------
-        tolerance : int, default 0
-            Look-ahead tolerance, forwarded to :meth:`get_allocentric_turns`.
-
-        Returns
-        -------
-        dict
-            Mapping of every mask hole ``(col, row)`` → first allocentric
-            direction taken there, or ``None`` if the hole was not visited.
-
-        Raises
-        ------
-        ValueError
-            If a turn is recorded at a position not in the mask's holes.
-        """
-        seq = self.get_allocentric_turns(tolerance=tolerance)
-
-        holes = self.get_holes()
-        all_hole_dict = {hole: None for hole in holes}  # initialize a dictionary with all holes
-        first_at_holes = utils.get_first_at_loc(seq)
-        # fill the dictionary with None for not visited.
-        for hole, direction in first_at_holes.items():
-            if hole not in all_hole_dict:
-                raise ValueError(f"Hole {hole} not found in the mask holes {holes}")
-            all_hole_dict[hole] = direction
-
-        return all_hole_dict
-
     def _approach_filtered_turns(self, **kwargs):
         """
         Hole crossings restricted to those entered on the correct corridor.
@@ -1881,9 +1572,9 @@ class Bout:
         Notes
         -----
         This pools every crossing. The canonical published turn-error rate no
-        longer uses it: :meth:`count_error` (default ``include="first"``) scores
-        the first decision per hole via :meth:`get_hole_correctness_vec` to avoid
-        the endogenous, reversal-inflated denominator of pooled crossings.
+        longer uses it: :meth:`count_error` scores the first decision per hole
+        via :meth:`get_hole_correctness_vec` to avoid the endogenous,
+        reversal-inflated denominator of pooled crossings.
         """
         correct_turns = self.get_correct_turns()
         if condition == "approach":
@@ -1916,8 +1607,8 @@ class Bout:
         Notes
         -----
         ``include="first", condition="approach"`` is the canonical turn-error
-        scoring reduced by :meth:`count_error` (its default). ``include="all"`` is
-        used for the hole-resolved ``"error rate by hole"`` map.
+        scoring reduced by :meth:`count_error`. ``include="all"`` is used for the
+        hole-resolved ``"error rate by hole"`` map.
         """
         correct_turns = self.get_correct_turns()
         if condition == "approach":
@@ -1926,7 +1617,7 @@ class Bout:
             seq = self.get_allocentric_turns(**kwargs)
         return utils.get_hole_correctness(seq, correct_turns, include=include)
 
-    def count_error(self, unit="turn", include="first", error_type="rate", **kwargs):
+    def count_error(self, unit="turn", error_type="rate", **kwargs):
         """
         Turn-error count or rate for the bout.
 
@@ -1934,16 +1625,6 @@ class Bout:
         ----------
         unit : {"turn"}, default "turn"
             Only turn error is supported. Mask D has no turn-error measure.
-        include : {"first", "approach", "all"}, default "first"
-            ``"first"`` (default) is the canonical measure: one first-decision
-            trial per decision hole, approach-conditioned, so the correct turn is
-            one of two reachable outcomes — chance level exactly 0.5. Its
-            denominator is the geometry-fixed count of distinct decision holes,
-            immune to reversal inflation.
-            ``"approach"`` / ``"all"`` are **deprecated** (they emit a
-            ``DeprecationWarning``): ``"approach"`` pools every crossing, giving
-            an endogenous denominator that reversals inflate; ``"all"`` also
-            counts wrong-corridor forced errors on top of that.
         error_type : {"rate", "count"}, default "rate"
             ``"rate"`` returns errors / n_scored (Eq. 2); ``"count"`` the raw count.
         **kwargs
@@ -1957,13 +1638,16 @@ class Bout:
         Raises
         ------
         ValueError
-            If the mask is D, if ``unit`` is not "turn", or if ``include`` is
-            invalid.
+            If the mask is D or if ``unit`` is not "turn".
 
         Notes
         -----
         Turn error = fraction of scored decision holes whose first crossing was
-        made in the wrong allocentric direction. This is a directly-published
+        made in the wrong allocentric direction: one first-decision trial per
+        decision hole, approach-conditioned, so the correct turn is one of two
+        reachable outcomes — chance level exactly 0.5. The denominator is the
+        geometry-fixed count of distinct decision holes, immune to the reversal
+        inflation of pooled per-crossing scoring. This is a directly-published
         quantity underlying every learning curve.
         """
         if unit == "turn" and self.mask.name == "D":
@@ -1971,32 +1655,20 @@ class Bout:
         elif unit != "turn":
             raise ValueError(f"Unknown unit {unit}, must be 'turn'")
 
-        if include == "first":
-            correctness_vec = self.get_hole_correctness_vec(include="first", condition="approach", **kwargs)
-        elif include == "approach":
-            _warn_deprecated_include("approach")
-            correctness_vec = self.get_seq_correctness(condition="approach", **kwargs)
-        elif include == "all":
-            _warn_deprecated_include("all")
-            correctness_vec = self.get_seq_correctness(condition="raw", **kwargs)
-        else:
-            raise ValueError(f"Unknown inclusion criterion: {include}")
+        correctness_vec = self.get_hole_correctness_vec(include="first", condition="approach", **kwargs)
         return utils.count_error(correctness_vec=correctness_vec, error_type=error_type)
 
-    def get_turn_error_rate(self, include="first", **kwargs):
+    def get_turn_error_rate(self, **kwargs):
         """
         Turn error rate $E_{a,b}$ for the bout (manuscript Eq. 2).
 
+        Not called by the figure pipeline; used by ``scripts/video/generate_annotated_videos.py``.
+
         Convenience accessor for the published turn-error rate; equivalent to
-        ``count_error(unit="turn", error_type="rate", include=include)``.
+        ``count_error(unit="turn", error_type="rate")``.
 
         Parameters
         ----------
-        include : {"first", "approach", "all"}, default "first"
-            ``"first"`` (default) is the canonical first-decision-per-hole,
-            approach-conditioned rate (chance 0.5). ``"approach"`` / ``"all"``
-            are deprecated (inflated denominator; see :meth:`count_error`) and
-            emit a ``DeprecationWarning``.
         **kwargs
             Forwarded to :meth:`count_error`.
 
@@ -2005,7 +1677,7 @@ class Bout:
         float
             Turn error rate in [0, 1]. Raises for Mask D (no turn-error measure).
         """
-        return self.count_error(unit="turn", error_type="rate", include=include, **kwargs)
+        return self.count_error(unit="turn", error_type="rate", **kwargs)
 
     def get_correct_turns(self):
         """
@@ -2052,7 +1724,7 @@ class Bout:
         return holes
 
     def plot(self, ax=None, fig=None, noise=0.1, fig_size=(3, 3),
-             cmap=plt.get_cmap('viridis'), linewidth=3,
+             cmap=plt.get_cmap('viridis'), linewidth=LW_TRAJECTORY,
              plot_colorbar=True, alpha=1.0, plot_mask=True, color=None, plot_start_time=False,
              plot_duration=False, plot_symbol=False, marker_size=10, marker_color="black"):
         """
@@ -2153,15 +1825,6 @@ class Bout:
         corridors_df = in_fr_df.drop(columns=["x", "y", "z", "tile", "out_frame"]) # the outframes of the first rows are dropped
         corridors_df["out_frame"] = out_fr_df["out_frame"]
         return corridors_df
-
-    def _is_turn(self, index):
-        if index > 0 and index + 1 < len(self.bout_df):
-            curr_loc = self.bout_df['discrete_loc'].iloc[index]
-            prev_loc = self.bout_df['discrete_loc'].iloc[index - 1]
-            next_loc = self.bout_df['discrete_loc'].iloc[index + 1]
-            return utils.is_turn(prev_loc, curr_loc, next_loc)
-        else:
-            return False
 
     def _get_bout_type(self):
         """

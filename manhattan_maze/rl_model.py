@@ -3,13 +3,6 @@ Purely model-free reinforcement learning on Mask A, trained on the animals' own
 trajectories — for BOTH the corridor (distance-to-reward) and turn (per-hole decision)
 metrics of the error-propagation supplementary figure.
 
-The scientific contrast is the same for both metrics: a model-free value learner given the
-mice's *own* experience resolves errors by BACKWARD PROPAGATION from the reward (positions
-nearest the reward become correct first; the low-error frontier steps outward journey by
-journey), whereas the empirical mice improve across the whole path roughly in parallel. Both
-agents converge to the same closed form, :func:`analytic_rl_staircase` — the curve actually
-plotted in the figure; the trained agents here are its validation on real trajectories.
-
 Common envelope (both agents)
 -----------------------------
 Two independent per-direction agents (outbound ``H-O``, homebound ``O-H``); each processes
@@ -38,10 +31,6 @@ error by marching the shortest-path holes (``Mask.correct_approach_map``): the a
 fixes the choice to the two perpendicular headings (chance 0.5), greedy when ``Q`` is
 informative else chance — deterministic, so no Monte-Carlo rollouts.
 
-This file is a path-free library. The Mask-A geometry, trajectory extraction, figure-data keys
-and CLIs live in ``scripts/gen_rl_simulation.py`` (corridors) and
-``scripts/gen_rl_turn_simulation.py`` (turns); the plotted staircase is written by
-``scripts/gen_error_propagation.py``.
 """
 import warnings
 
@@ -83,16 +72,6 @@ _PTP_TOL = 1e-12   # Q spread above which a hole counts as "learned" (informativ
 def analytic_rl_staircase(n_positions, n_traverses, chance=0.5, dead_end_last=False):
     """
     Closed-form model-free-RL error prediction: the backward staircase.
-
-    This is the exact, deterministic prediction that the trained per-animal simulations
-    (:func:`cohort_rl_error_rate` for corridors, :func:`cohort_turn_error_rate` for turns)
-    converge to, and the curve actually plotted in the RL column of the
-    error-propagation figure. Value exists only where reward has been experienced and TD
-    propagates it back exactly one position per rewarded traverse, so position ``i`` sits at
-    ``chance`` until its onset traverse ``i`` and is ``0`` thereafter (chance on traverse 1
-    for every position). On the Mask-A linear path each decision is binary (one correct of
-    two reachable), so the pre-learning error is ``0.5`` for both corridor steps and turns.
-    Direction-independent.
 
     Parameters
     ----------
@@ -328,15 +307,6 @@ def cohort_rl_error_rate(animal_journeys, start, goal, adj_mat, distances, n_pos
 
 # ---------------------------------------------------------------------------------------
 # Self-play corridor agent (Mask-D bottleneck comparison, fig:algo row 1).
-#
-# Off-policy self-play: the EXPERIENCE is a memoryless random walk to the goal (the animal's
-# pre-reward sorties carry no reward signal, so they teach a model-free learner nothing — the
-# random-walk traverse is the fair, information-equivalent stand-in), only the reward is real.
-# READ OUT is greedy corridor error + P(gateway->bottleneck) BEFORE each reward, so traverse 1 is
-# the beta=0.5 null. Unlike the linear-track staircase there is no closed form for the ramp: TD's
-# max is nonlinear and the biclique splits reward propagation across parallel arms, so the speed is
-# a Monte-Carlo statistic — hence this simulation (driven by gen_maskd_model_comparison.py, drawn
-# in fig:algo). The Endotaxis counterpart IS analytic (one-pass map) and is computed in the plot.
 # ---------------------------------------------------------------------------------------
 def random_walk_to_goal(start, goal, neighbors, rng, max_steps):
     """Memoryless random walk from ``start`` to ``goal`` (the self-play experience).
@@ -582,13 +552,3 @@ def cohort_turn_error_rate(animal_journeys, cmap, holes, goal_port,
             stacked = extract_array([m[h, :] for m in per_animal], size=width)
             cohort[h, :] = np.nanmean(stacked, axis=0)
     return cohort, len(per_animal)
-
-
-if __name__ == "__main__":
-    warnings.warn(
-        "rl_model.py is a path-free library (corridor + turn model-free RL agents). Run the "
-        "Mask-A cohort simulations and write their figure-data via scripts/gen_rl_simulation.py "
-        "(corridors) and scripts/gen_rl_turn_simulation.py (turns), which own the geometry, "
-        "trajectory extraction and figure-data keys.",
-        stacklevel=2,
-    )

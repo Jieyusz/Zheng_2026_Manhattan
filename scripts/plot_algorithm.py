@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 
 import config
 from manhattan_maze import mask_d
-config.set_plot_style()  # apply manuscript matplotlib style (R6)
+config.set_plot_style()  # apply manuscript matplotlib style
 
 save_path = config.parse_save_path()
 fig_width = 5.8
@@ -12,8 +12,7 @@ fig_height = 4
 DIRECTIONS = ["H-O", "O-H"]
 DIR_TITLE = {"H-O": "Outbound", "O-H": "Homebound"}
 ENDO_C, Q_C = "tab:green", "tab:orange"
-XCAP = 10   # traverses shown (Q ramps / Endotaxis steps to 0 well within 10)
-## data loading
+XCAP = 10
 figure_data_dict = utils.load_all_figure_data()
 
 FIG = plt.figure(layout="constrained", figsize=(fig_width, fig_height))
@@ -57,8 +56,10 @@ def plot_comparison_row(gs):
         endo_bn = np.concatenate([[0.2], np.ones(BN - 1)])
 
         ax_e = axes[j]                                   # corridor error rate: A outbound, B homebound
-        _, _, hq, _ = line(ax_e, c["q_err"], Q_C, ylim=0.5)
-        _, _, he, _ = flat(ax_e, endo_err, ENDO_C, ylim=0.5)
+        _, _, hq, _ = line(ax_e, c["q_err"], Q_C, ylim=config.ERROR_RATE_YLIM)
+        _, _, he, _ = flat(ax_e, endo_err, ENDO_C, ylim=config.ERROR_RATE_YLIM)
+        # Black: e_half is the null both agents start from, not a property of either.
+        plot_utils.plot_chance_line(ax_e, e_half)
         ax_e.set(xlabel="Traverse #", ylabel="Corridor error rate" if j == 0 else "")
         ax_e.set_xlim(0.5, XCAP + 0.5)
         plot_utils.add_panel_title(ax_e, DIR_TITLE[d], fontsize=plot_utils.TICK_SIZE)
@@ -67,7 +68,7 @@ def plot_comparison_row(gs):
         ax_b = axes[j + 2]                               # bottleneck choice: C outbound, D homebound
         line(ax_b, c["q_bn"][:, :BN], Q_C, ylim=1.05)
         flat(ax_b, endo_bn, ENDO_C, ylim=1.05)
-        ax_b.axhline(0.2, color="k", linestyle="--", linewidth=config.LW_HAIRLINE, zorder=config.Z_REFERENCE)
+        plot_utils.plot_chance_line(ax_b, 0.2)  # 1/deg(gateway)
         ax_b.set(xlabel="Traverse #", ylabel="Choice of bottleneck" if j == 0 else "")
         ax_b.set_ylim(0, 1.05)
         ax_b.set_xlim(0.5, BN + 0.5)
@@ -127,15 +128,9 @@ def plot_endotaxis_learning_d(gs, H_circle_x=1, V_circle_x=2,
     step_indices = [min_indices[-2], max_indices[0], min_indices[-1]]
     axes_adj = [FIG.add_subplot(gs_row[i + 2]) for i in range(len(step_indices))]
     colors = [plot_utils.bout_type_color_dict["H-O"], plot_utils.bout_type_color_dict["O-O"], plot_utils.bout_type_color_dict["O-H"]]
-    # Mark each snapshot step on the walk heatmap with a dashed line matching that snapshot's
-    # color (H-O / O-O / O-H), so each learned-map panel is visually tied to its point in the
-    # random walk. (Outsourced here from draw_walk so the line locations follow step_indices.)
     for step_idx, color in zip(step_indices, colors):
         axes_walk[0].axhline(step_idx, color=color, linewidth=config.LW_HAIRLINE, linestyle="--",
                              zorder=config.Z_MARKER)
-    # draw_walk sets ylim(top=0, bottom=len-1) (inverted imshow); extend the bottom by half a
-    # step so the final time point is not clipped on the axis line. Set both walk axes so the
-    # heatmap and the bouts strip stay vertically aligned.
     for ax in axes_walk:
         ax.set_ylim(top=0, bottom=len(seq) - 1 + 0.5)
     first_mat = np.zeros_like(adj[0])
@@ -143,9 +138,6 @@ def plot_endotaxis_learning_d(gs, H_circle_x=1, V_circle_x=2,
     gs_goal = gs_row[-1].subgridspec(len(step_indices), 1)
     axes_goal = [FIG.add_subplot(gs_goal[i]) for i in range(len(step_indices))]
     goal_color, control_colors = config.bottleneck_transition_colors()
-    # Shared biclique/bottleneck corridor set (raw indices) -> display positions, the same
-    # mapping plot_d_full uses. plot_algorithm reuses the outbound spec: the biclique fan
-    # runs from the start corridor to its control arms + the bottleneck goal.
     corridor_order = list(mask_d.MaskDSpec().plot_corridor_order)
     spec = next(s for s in config.bottleneck_transition_specs() if s["outbound"])
     control_pos = [corridor_order.index(c) for c in spec["controls"]]
@@ -201,9 +193,6 @@ def plot_endotaxis_learning_d(gs, H_circle_x=1, V_circle_x=2,
 
     # Format Mask D specific plot elements
     endotaxis.format_d_corridor_order_ticks(axes_walk[0])
-    # Add arrows for biclique structure: fan from the start corridor to its control arms and
-    # the bottleneck goal, in the shared display-position space (see signal_positions above).
-    # Same treatment as plot_d_full: explicit transitions with a thin shaft and a wide head.
     transitions = [(start_pos, t) for t in control_pos + [goal_pos]]
     plot_utils.add_biclique_arrows(axes_adj[-1], y_scale=y_scale, transitions=transitions,
                                    transition_colors=list(control_colors) + [goal_color],
@@ -221,7 +210,6 @@ def plot_endotaxis_learning_d(gs, H_circle_x=1, V_circle_x=2,
     axes_adj[-1].text(V_circle_x + 0.4, 2.7, 5, color=goal_color, fontsize=plot_utils.TICK_SIZE)
     axes_adj[-1].text(H_circle_x - 0.5, 2.2, 6, color=goal_color, fontsize=plot_utils.TICK_SIZE)
     return axes_walk[0], axes_adj[0], axes_goal[0]
-
 
 # Row 1 = model comparison (A-D); Row 2 = endotaxis-learning schematic (E-G).
 ax_cmp = plot_comparison_row(outer[0])

@@ -3,7 +3,7 @@ from manhattan_maze import plot_utils, utils
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 import config
-config.set_plot_style()  # apply manuscript matplotlib style (R6)
+config.set_plot_style()  # apply manuscript matplotlib style
 
 save_path = config.parse_save_path()
 fig_width = 5.8
@@ -14,22 +14,14 @@ e_params = [("E_0", r"$E_0$", (0, 0.8)), ("E_infty", r"$E_{\infty}$", (0, 0.25))
 ## data loading (eventually will use the same for all files);
 figure_data_dict = utils.load_all_figure_data()
 
-# Plot the figure. Outer 1x2 split: left block holds the absolute-estimate panels
-# (unchanged), right column holds the cross-genotype ratio forest panels.
+# Plot the figure. One column of three SECTIONS, each self-contained: the cross-genotype
+# ratio forest for a section sits inside it, as a fourth column beside that section's
+# parameter panels, rather than in a detached right-hand column. A reader meets each ratio
+# next to the estimates it is computed from.
 FIG = plt.figure(layout="constrained", figsize=(fig_width, fig_height))
-# 3x2 outer: left block spans all rows (outer[:, 0]); the three right-hand ratio panels come
-# directly from outer[r, 1] (no nested subgridspec). Right rows favour the two 6-parameter
-# generalization panels over the shorter 3-parameter Mask-D panel.
-outer = FIG.add_gridspec(3, 2, width_ratios=[4, 1], wspace=0.06, height_ratios=[1, 1.6, 1.6])
-# Left block runs in Results order: first-mask fits (A, B), then generalization (C, D), then Mask D
-# (E). gs00 holds the 2 first-mask rows, gs10 the 3 remaining rows; height_ratios keep the five rows
-# roughly equal.
-# Three blocks with hspace=0 between them, so each dashed section rule lands in a clean gap
-# rather than clipping an axis (the section titles sit just below each rule).
-# hspace opens a gap between blocks for the bottom row's category labels and the dashed
-# section rule; the rule and letter positions below are measured, not hardcoded.
-gs0 = outer[:, 0].subgridspec(3, 1, hspace=0.28, height_ratios=[0.8, 0.8, 0.45])
-gs00 = gs0[0].subgridspec(2, 3, )
+outer = FIG.add_gridspec(3, 1, hspace=0.28, height_ratios=[0.8, 0.8, 0.45])
+_RATIO_W = [1, 1, 1, 0.13, 1.15]
+gs00 = outer[0].subgridspec(2, 3)
 
 def plot_param_comparisons_with_ci(ax, fit_results_dict, param_name="D_infty", ylim=(0, 50),
                                    colordict=plot_utils.genotype_colors, latex_str=None, width=0.3,
@@ -64,10 +56,10 @@ def plot_param_comparisons_with_ci(ax, fit_results_dict, param_name="D_infty", y
     per_animal_dict : dict, optional
         Maps ``param_name -> 1-D array of per-animal parameter values``. When given,
         the Control genotype is drawn as jittered per-animal points (no estimate/CI,
-        no shade) instead of a bootstrap estimate — the n=3 control cohort's bootstrap
-        CI is degenerate, so it is shown honestly as individual points (matching the
-        raw-trace control treatment in ``plot_ac_rapid.py``). Other genotypes are
-        unaffected. Only passed for the First-Mask-A panels.
+        no shade) instead of a bootstrap estimate — the small control cohort's bootstrap
+        CI is degenerate, so it is shown honestly as individual points. Other genotypes
+        are unaffected. No manuscript panel passes this any more -- the First-Mask-A panels
+        dropped their n=2 control arm -- but ``defense_plots.py`` still relies on it.
 
     Returns
     -------
@@ -81,17 +73,14 @@ def plot_param_comparisons_with_ci(ax, fit_results_dict, param_name="D_infty", y
         bs, ds, summary_df, _ = results
         color = colordict[gt]
         label_index = name_list.index(gt)
-        # n=3 control: individual per-animal parameter points, not a degenerate
-        # bootstrap CI/shade (see per_animal_dict above; plot_ac_rapid.py).
-        if per_animal_dict is not None and gt == "Control":
+        # small-n control: individual per-animal parameter points, not a degenerate
+        # bootstrap CI/shade (see per_animal_dict above).
+        if per_animal_dict is not None and gt == "Sibling":
             ys = np.asarray(per_animal_dict[param_name], dtype=float)
             lo, hi = ylim
             in_range = ys[(ys >= lo) & (ys <= hi)]
             if in_range.size:
                 plot_utils.plot_jittered_scatter(ax, label_index, in_range, color=color)
-            # Single-animal fits can rail the learning rate to its bound, off the tight
-            # rate-panel ylim; show them honestly (not dropped) as capped triangles at
-            # the panel edge rather than widening ylim. See caption / recipe caveat.
             above, below = ys[ys > hi], ys[ys < lo]
             if above.size:
                 plot_utils.plot_jittered_scatter(ax, label_index, np.full(above.size, hi),
@@ -100,55 +89,39 @@ def plot_param_comparisons_with_ci(ax, fit_results_dict, param_name="D_infty", y
                 plot_utils.plot_jittered_scatter(ax, label_index, np.full(below.size, lo),
                                                  color=color, marker="v", clip_on=False)
             continue
-        # shared error-bar + value annotation (see plot_stats.plot_param_estimate_with_ci)
         _, ci_lower, ci_upper = plot_utils.plot_param_estimate_with_ci(
             ax, label_index, summary_df, param_name, color, ylim, markersize=config.MS_PT_DEFAULT, capsize=config.CAPSIZE)
         # add fill_with for control
-        if gt == "Control" and plot_shade:
+        if gt == "Sibling" and plot_shade:
             plot_utils.plot_ci_shade(ax, label_index, ci_lower, ci_upper, color, width=width, alpha=0.3)
 
 
     # format axes:
     ax.set_xticks(range(len(name_list)))
-    # Rotated because three category names ("Acortical Control Wildtype", "Repeat A Mask B
-    # Mask C") do not fit horizontally in a ~1.5 in panel: measured gaps between adjacent
-    # labels were 0.01-0.04 in, i.e. touching. Same 45-degree convention as the gap-range
-    # labels in plot_ac_mem_supp.py.
     ax.set_xticklabels(name_list, rotation=45, ha="right", rotation_mode="anchor")
     ax.set_xlim([-0.4, len(name_list)-1+0.4])
     ax.axhline(0, color="black", linestyle="--", linewidth=config.LW_HAIRLINE, zorder=config.Z_REFERENCE)
     ax.set_ylim(ylim)
     ax.set_ylabel(latex_str)
 
-wildtype_fit_result = figure_data_dict["Wildtype two day duration fit results"][(1, "A")] # Day-1 Mask A reference
-duration_fit_results = {**utils.select_by_prefix(figure_data_dict, config.GENOTYPES[:2], "A duration fit results"),
-                        "Wildtype": wildtype_fit_result}
-# n=3 control per-animal parameter points (replaces the degenerate bootstrap CI, panel A).
-duration_per_animal = figure_data_dict["Control A duration per-animal params"]
-duration_per_animal_dict = {p: duration_per_animal[p].to_numpy() for p, _, _ in d_params}
+# Panels A-B: Acortical vs the merged Control reference (n=27)
+duration_fit_results = {**utils.select_by_prefix(figure_data_dict, ["Acortical"], "A duration fit results"),
+                        config.POOLED_CONTROL_LABEL:
+                            figure_data_dict[f"{config.POOLED_CONTROL_KEY} A duration fit results"]}
 d_axes = [FIG.add_subplot(gs00[0, i]) for i in range(3)]
 for k, (param_name, latex_str, ylim) in enumerate(d_params):
-    plot_param_comparisons_with_ci(d_axes[k], duration_fit_results, param_name, ylim=ylim, latex_str=latex_str,
-                                   per_animal_dict=duration_per_animal_dict)
+    plot_param_comparisons_with_ci(d_axes[k], duration_fit_results, param_name, ylim=ylim, latex_str=latex_str)
     # hide x ticks
     d_axes[k].set_xticklabels([])
-# Row headings over parameter-comparison panels: these panels carry a value/CI
-# annotation band above their top spine, so the heading hangs the standard TITLE_PAD
-# gap above the *band* rather than above the spine.
 plot_utils.add_panel_title(d_axes[0], "First (Mask A)", anchor=config.PARAM_ANNOTATION_Y)
 
-wildtype_error = figure_data_dict["Wildtype two day turn error rate fit results"][(1, "A")] # Day-1 Mask A reference
-error_fit_results = {**utils.select_by_prefix(figure_data_dict, config.GENOTYPES[:2], "A turn error rate fit results"),
-                     "Wildtype": wildtype_error}
-# n=3 control per-animal parameter points (replaces the degenerate bootstrap CI, panel B).
-error_per_animal = figure_data_dict["Control A turn error rate per-animal params"]
-error_per_animal_dict = {p: error_per_animal[p].to_numpy() for p, _, _ in e_params}
+error_fit_results = {**utils.select_by_prefix(figure_data_dict, ["Acortical"], "A turn error rate fit results"),
+                     config.POOLED_CONTROL_LABEL:
+                         figure_data_dict[f"{config.POOLED_CONTROL_KEY} A turn error rate fit results"]}
 e_axes = [FIG.add_subplot(gs00[1, i]) for i in range(3)]
 for k, (param_name, latex_str, ylim) in enumerate(e_params):
-    plot_param_comparisons_with_ci(e_axes[k], error_fit_results, param_name, ylim=ylim, latex_str=latex_str,
-                                   per_animal_dict=error_per_animal_dict)
-    # B is the bottom row of the first-mask block, so it carries the block's category labels
-    # (the A row above shares them and stays unlabelled).
+    plot_param_comparisons_with_ci(e_axes[k], error_fit_results, param_name, ylim=ylim, latex_str=latex_str)
+
 
 mask_color_dict = {"Repeat A": plot_utils.mask_colors["A"],
                     "Mask B": plot_utils.mask_colors["B"],
@@ -158,11 +131,6 @@ def plot_control_ci_shade(ax, fit_results_dict, param_name="D_infty", colordict=
                           alpha=0.3):
     """
     Overlay Control-group CI shade bands behind grouped parameter comparisons.
-
-    For each entry in ``fit_results_dict``, extracts the parameter's bootstrap CI from
-    its ``summary_df`` (see ``docs/data_contracts.md`` §"Fitted curve tuple") and draws a
-    translucent band at that category's x-position, used as a reference behind the
-    generalization (Mask A/B/C) comparisons.
 
     Parameters
     ----------
@@ -200,16 +168,12 @@ def plot_control_ci_shade(ax, fit_results_dict, param_name="D_infty", colordict=
 
 
 # add generalization results (panels C, D); Mask D (panel E) gets its own block, gs20.
-gs10 = gs0[1].subgridspec(2, 3, hspace=0.05, width_ratios=[1, 1, 1])
-gs20 = gs0[2].subgridspec(1, 3, width_ratios=[1, 1, 1])
+gs10 = outer[1].subgridspec(2, 5, hspace=0.05, width_ratios=_RATIO_W)
+gs20 = outer[2].subgridspec(1, 5, width_ratios=_RATIO_W)
 
 def gen_fit_dict(genotype, metric):
     """
     Assemble the generalization fit-results dict for one genotype and metric.
-
-    Looks up the saved curve-fit results (see ``docs/data_contracts.md`` §"figure_data
-    files") for the three generalization conditions and returns them keyed by their
-    display labels.
 
     Parameters
     ----------
@@ -231,8 +195,22 @@ def gen_fit_dict(genotype, metric):
             "Mask C": figure_data_dict[f"{genotype} C Gen {metric} fit results"]}
 
 
+def reference_gen_fit_dict(metric):
+    """Reference-cohort generalization fits shaded behind the acortical comparisons.
+
+    Mask B and Mask C use the MERGED Control+Wildtype cohort (n = 28 and 31), whose
+    wildtype arm is each animal's first Day-2 session with that mask -- matched in kind to
+    the acortical/control data, which is also a first encounter with a new mask.
+
+    "Repeat A" stays control-only (n = 7).
+    """
+    return {"Repeat A": figure_data_dict[f"Sibling A repeat Gen {metric} fit results"],
+            "Mask B": figure_data_dict[f"{config.POOLED_CONTROL_KEY} B Gen {metric} fit results"],
+            "Mask C": figure_data_dict[f"{config.POOLED_CONTROL_KEY} C Gen {metric} fit results"]}
+
+
 gen_duration_results = gen_fit_dict("Acortical", "duration")
-ct_duration_results = gen_fit_dict("Control", "duration")
+ct_duration_results = reference_gen_fit_dict("duration")
 
 gen_d_axes = [FIG.add_subplot(gs10[0, i]) for i in range(3)]
 for k, (param_name, latex_str, ylim) in enumerate(d_params):
@@ -242,26 +220,21 @@ for k, (param_name, latex_str, ylim) in enumerate(d_params):
     plot_param_comparisons_with_ci(gen_d_axes[k], gen_duration_results, param_name, ylim=ylim, latex_str=latex_str, colordict=mask_color_dict)
     plot_control_ci_shade(gen_d_axes[k], ct_duration_results, param_name, name_list= list(gen_duration_results.keys())),
     gen_d_axes[k].set_xticklabels([])
-plot_utils.add_panel_title(gen_d_axes[0], "Generalization: A, B, C",  # see note at panel A
-                           anchor=config.PARAM_ANNOTATION_Y)
 
 # turn error rate
 gen_error_results = gen_fit_dict("Acortical", "turn error rate")
-ct_error_results = gen_fit_dict("Control", "turn error rate")
+ct_error_results = reference_gen_fit_dict("turn error rate")
 
 gen_e_axes = [FIG.add_subplot(gs10[1, i]) for i in range(3)]
 for k, (param_name, latex_str, ylim) in enumerate(e_params):
     plot_param_comparisons_with_ci(gen_e_axes[k], gen_error_results, param_name, ylim=ylim, latex_str=latex_str, colordict=mask_color_dict)
     plot_control_ci_shade(gen_e_axes[k], ct_error_results, param_name, name_list= list(gen_error_results.keys()))
-    # D is the bottom row of the generalization block and carries its category labels. These
-    # differ from the genotype labels on B/E (Repeat A / Mask B / Mask C), so without them the
-    # generalization panels cannot be read at all.
 
 # Mask D duration fits (panel E), last left-column row so the block order matches the Results text.
 maskd_duration_axes = [FIG.add_subplot(gs20[0, i]) for i in range(3)]
 maskd_duration_results = {"Acortical": figure_data_dict["Acortical D Gen duration fit results"],
-    "Control": figure_data_dict["Control D duration fit results"],
-               "Wildtype": figure_data_dict["Wildtype D duration fit results"]}
+                          "Sibling": figure_data_dict["Sibling D duration fit results"],
+                          "Wildtype": figure_data_dict["Wildtype D duration fit results"]}
 for k, (param_name, latex_str, ylim) in enumerate(d_params):
     if param_name == "D_0":
         ylim = (0, 500) # use the new one for generalization
@@ -273,11 +246,7 @@ for k, (param_name, latex_str, ylim) in enumerate(d_params):
                                    plot_shade=False)
 plot_utils.add_panel_title(maskd_duration_axes[0], "Mask D",  # see note at panel A
                            anchor=config.PARAM_ANNOTATION_Y)
-# --- Right-hand cross-genotype ratio column (division; see docs/ratio_ci_method.md) ---
 # Forest panels of the fitted-parameter ratios between cohorts. Colors match the left-block
-# panels (genotype_colors / mask_colors), so no per-panel legend is needed. The x-axis is cut
-# at 1.1: weakly-identified rate rows (delta/epsilon) whose median exceeds 1.1 run off-panel by
-# design, keeping the well-identified late-value / initial rows readable.
 def plot_ratio_panel(ax, ratio_df, series, title, xlabel=""):
     """Draw one ratio forest panel; ``series`` is a list of ``(Comparison, color)``."""
     for i, (comp, color) in enumerate(series):
@@ -285,37 +254,26 @@ def plot_ratio_panel(ax, ratio_df, series, title, xlabel=""):
         plot_utils.plot_ci_ratios(ax, sub, param_latex=config.PARAM_LATEX, color=color,
                                   offset=0.22 * (i - (len(series) - 1) / 2), xlabel=xlabel)
     ax.set_xlim(0, 1.1)  # forest-plot cutoff (see note above)
-    # The heading is a Text child of the axes, so it lands in the axes' tight bbox and
-    # constrained layout reserves room for the 2-line title on its own -- set_title is not
-    # needed for that -- letting the three panels grow to fill the right column.
     plot_utils.add_panel_title(ax, title)
 
 maskd_ratios = figure_data_dict["Mask D genotype param ratios"]                      # Control/WT, Acortical/WT
-control_gen_ratios = figure_data_dict["Acortical generalization genotype param ratios"]  # Control/Acortical
-wt_gen_ratios = figure_data_dict["Wildtype generalization genotype param ratios"]        # Wildtype/Acortical
-maskd_series = [("Control/Wildtype", plot_utils.genotype_colors["Control"]),
+control_gen_ratios = figure_data_dict[f"{config.POOLED_CONTROL_KEY} generalization genotype param ratios"]
+maskd_series = [("Sibling/Wildtype", plot_utils.genotype_colors["Sibling"]),
                 ("Acortical/Wildtype", plot_utils.genotype_colors["Acortical"])]
 gen_mask_series = [("Repeat A", plot_utils.mask_colors["A"]),
                    ("Mask B", plot_utils.mask_colors["B"]),
                    ("Mask C", plot_utils.mask_colors["C"])]
-# Mask D (duration only, 3 params), then the two generalization panels, each all 6 params
-# (both metrics) with masks A/B/C as offset series.
-plot_ratio_panel(FIG.add_subplot(outer[0, 1]), maskd_ratios, maskd_series, "Mask D\n$\\div$ Wildtype")
-plot_ratio_panel(FIG.add_subplot(outer[1, 1]), control_gen_ratios, gen_mask_series,
-                 "Generalization\nControl/Acortical")
-plot_ratio_panel(FIG.add_subplot(outer[2, 1]), wt_gen_ratios, gen_mask_series,
-                 "Generalization\nWildtype/Acortical", xlabel="Ratio")
+ax_gen_ratio = FIG.add_subplot(gs10[:, 4])
+plot_ratio_panel(ax_gen_ratio, control_gen_ratios, gen_mask_series,
+                 "Generalization\nControl $\\div$ Acortical")
+ax_maskd_ratio = FIG.add_subplot(gs20[0, 4])
+plot_ratio_panel(ax_maskd_ratio, maskd_ratios, maskd_series, "Mask D\n$\\div$ Wildtype",
+                 xlabel="Ratio")
 
-# Letters and section rules are placed from the LAID-OUT axes, not from hardcoded figure
-# fractions: constrained layout decides the real row positions, and they shift whenever the
-# figure size, hspace or a row's decoration height changes. The previous constants were an even
-# 0.25/0.195 grid that no longer matched the actual rows once the block seams were opened for
-# the restored category labels.
 FIG.canvas.draw()  # constrained layout must settle before positions can be read
 _renderer = FIG.canvas.get_renderer()
 
-
-def row_extent(axes_row, include_labels=True):
+def row_extent(axes_row, include_labels=True, extra=()):
     """
     Figure-fraction (bottom, top) of a row of axes.
 
@@ -326,6 +284,11 @@ def row_extent(axes_row, include_labels=True):
     include_labels : bool, default True
         Use each axes' tight bbox (so tick labels, axis labels and any text above the axes
         count) rather than just the axes rectangle.
+    extra : sequence of matplotlib.artist.Artist, default ()
+        Artists that belong to the row visually but are not children of its axes, so no
+        axes tight bbox reports them. In practice: headings drawn with
+        ``add_floating_panel_title``, which are parented to the figure precisely so the
+        layout solver ignores them -- and which the section rules must nonetheless clear.
 
     Returns
     -------
@@ -335,29 +298,37 @@ def row_extent(axes_row, include_labels=True):
     to_fig = FIG.transFigure.inverted()
     boxes = [(ax.get_tightbbox(_renderer).transformed(to_fig) if include_labels
               else ax.get_position()) for ax in axes_row]
+    boxes += [a.get_window_extent(_renderer).transformed(to_fig) for a in extra]
     return min(b.y0 for b in boxes), max(b.y1 for b in boxes)
 
 
-# Left column rows in Results order, then the three right-hand ratio panels.
-_left_rows = [d_axes, e_axes, gen_d_axes, gen_e_axes, maskd_duration_axes]
-_right_rows = [[ax] for ax in (FIG.axes[-3], FIG.axes[-2], FIG.axes[-1])]
-_LETTER_PAD = 0.015  # figure fraction above each row's axes for the bold letter
-plot_utils.add_letter_labels(
-    FIG,
-    [(0.01, row_extent(row, include_labels=False)[1] + _LETTER_PAD) for row in _left_rows]
-    + [(0.76, row_extent(row, include_labels=False)[1] + _LETTER_PAD) for row in _right_rows])
+# Reading order across the new grid: each section's parameter rows, then its ratio panel.
+_letter_rows = [d_axes, e_axes, gen_d_axes, gen_e_axes, [ax_gen_ratio],
+                maskd_duration_axes, [ax_maskd_ratio]]
+_LETTER_PAD = 0.015
+_to_fig = FIG.transFigure.inverted()
 
-# Dashed section rules sit midway in the seam between blocks, measured with tick labels
-# included so a rule can never cut through the labels restored on rows B and D.
+
+def row_left(axes_row):
+    """Figure-fraction x just left of a row's leftmost ink."""
+    x0 = min(ax.get_tightbbox(_renderer).transformed(_to_fig).x0 for ax in axes_row)
+    return max(x0 - 0.035, 0.005)
+
+
+plot_utils.add_letter_labels(
+    FIG, [(row_left(row), row_extent(row, include_labels=False)[1] + _LETTER_PAD)
+          for row in _letter_rows])
+
+_gen_heading = plot_utils.add_floating_panel_title(
+    FIG, gen_d_axes[0], "Generalization: A, B, C", anchor=config.PARAM_ANNOTATION_Y)
+
 _RULE_LINEWIDTH = config.LW_HAIRLINE
-# Both rules are the same linewidth, but a 1 pt line is 300/72 = 4.17 device pixels at the
-# dpi=300 config.save_figure uses, so one landing mid-pixel rasterizes 4 px wide and the other
-# 5 px -- they LOOK like different thicknesses. Snapping each rule to a whole device pixel row
-# makes them render identically.
+
 _device_rows = fig_height * 300
-for _upper, _lower in [(e_axes, gen_d_axes), (gen_e_axes, maskd_duration_axes)]:
-    _rule_y = (row_extent(_upper)[0] + row_extent(_lower)[1]) / 2
+for _upper, _lower, _lower_extra in [(e_axes, gen_d_axes + [ax_gen_ratio], [_gen_heading]),
+                                     (gen_e_axes, maskd_duration_axes + [ax_maskd_ratio], [])]:
+    _rule_y = (row_extent(_upper)[0] + row_extent(_lower, extra=_lower_extra)[1]) / 2
     _rule_y = round(_rule_y * _device_rows) / _device_rows
-    FIG.add_artist(Line2D([0.01, 0.72], [_rule_y, _rule_y], linestyle='--', color="black",
+    FIG.add_artist(Line2D([0.01, 0.99], [_rule_y, _rule_y], linestyle='--', color="black",
                           linewidth=_RULE_LINEWIDTH))
 config.save_figure(FIG, "ac_curve_fit_supp.pdf", save_path)

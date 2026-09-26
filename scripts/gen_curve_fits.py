@@ -6,9 +6,10 @@ Each producer ``gen_*.py`` script saves a ``"<base> fit input"`` payload (via
 needed to fit it (``data_type`` selects the parameter spec from
 ``config.CURVE_FIT_SPECS``; ``x_grid_max`` sets the bootstrap-curve x-range).
 This script discovers every such payload and produces the matching
-``"<base> fit results"`` (+ raw ``"<base> bootstrap params"``) with a single
-shared RNG seed — so fits can be re-run without re-loading heavy Session objects,
-and all CIs are reproducible.
+``"<base> fit results"`` with a single shared RNG seed — so fits can be re-run
+without re-loading heavy Session objects, and all CIs are reproducible.  The raw
+per-iteration parameter draws are *not* cached: their only consumers are the ratio
+tables built further down in this same run, which read them from memory.
 
 It also computes related derived ratio tables, kept here so all bootstrap-fit
 outputs come from one place:
@@ -21,20 +22,21 @@ outputs come from one place:
 Saved keys
 ----------
 "<base> fit results"                : (bs, ds, summary_df, bootstrap_curves) fitted-curve tuple (.pkl), per data base.
-"<base> bootstrap params"           : raw per-iteration bootstrap parameter draws (.parquet).
-"<base> per-animal params"          : per-animal fit params (.parquet; Control A only).
-"Wildtype two day {metric} param ratios" / "Wildtype two day param ratios"       : Day2/Day1 within-subject curve-derived ratio CIs.
-"Wildtype two day {metric} mask param ratios" / "Wildtype day21 {metric} mask BC param ratios" : per-mask / Day2.1-BC ratio tables.
-"Wildtype two day {metric} ratio robustness" / "Wildtype two day ratio robustness"           : model-free late-window robustness cross-check.
-"Acortical A {metric} genotype param ratios" / "Acortical generalization ... " / "Mask D {metric} genotype param ratios" : cross-genotype ratio tables.
-All ratio tables share the tidy schema in docs/ratio_ci_method.md; see docs/data_contracts.md §12.
+                                      Skipped for POOLING_ONLY_BASES, whose fits exist only to be pooled into Control.
+"Wildtype two day param ratios"     : Day2/Day1 within-subject curve-derived ratio CIs (all metrics in one table).
+"Wildtype two day mask param ratios" / "Wildtype day21 mask BC param ratios" : per-mask / Day2.1-BC ratio tables.
+"Wildtype two day {metric} ratio robustness" : model-free late-window robustness cross-check (per metric).
+"Acortical A genotype param ratios" / "Acortical generalization param ratios" / "Mask D genotype param ratios"
+"Control generalization genotype param ratios" : cross-genotype ratio tables (combined over metrics).
+The per-metric ratio tables are computed and logged but no longer cached -- every consumer
+reads the combined table.  All ratio tables share the tidy schema in docs/ratio_ci_method.md;
+see docs/data_contracts.md §12.
 
 Run AFTER the producer scripts (they write the inputs) and BEFORE plotting.
 
 Usage
 -----
-    python gen_curve_fits.py                      # write fit-results, bootstrap params,
-                                                  #   and two-day ratio tables
+    python gen_curve_fits.py                      # write fit-results and ratio tables
     python gen_curve_fits.py --seed 0             # bootstrap seed (default 0)
     python gen_curve_fits.py --no-overwrite       # keep existing caches
 """
@@ -56,18 +58,115 @@ TWO_DAY_MASKS = ("A", "B", "C")
 TWO_DAY_FIRST_SESSION = 2
 
 
-# --- Shared parameter-ratio estimator policy -----------------------------------
-# Every ratio forest panel (two-day, cross-mask, cross-genotype) applies one
-# consistent policy, so the four builders below all route through these helpers:
-#   * asymptote (param_names[0], D_infty/E_infty): the t→∞ value is unidentifiable
-#     — the exponential's slow decay never converges within the observed traverses,
-#     so the fit rails it to a bound and the raw ratio CI is severely skewed. It is
-#     replaced by a data-anchored *late-performance* value: the fitted curve read
-#     at an in-range traverse t_late (see late_performance_samples), reported *_late.
-#   * learning rate (param_names[2], delta/epsilon): a fraction of draws rail to a
-#     bound and inflate the upper CI, so those draws are NaN-masked before the ratio.
-#   * initial value (param_names[1], D_0/E_0): well-identified, used as-is.
-# See docs/ratio_ci_method.md.
+# --- Merged control cohort (Control + Wildtype pooled) --------------------------------
+POOLED_A_BASE = f"{config.POOLED_CONTROL_KEY} A"
+# Bootstrap-curve x-grid for the pooled Mask-A fit:
+POOLED_A_X_GRID_MAX = 50
+_TIDY_COLS = ["Animal", "b", "Value"]
+# Fit bases that exist only to be pooled into the Control cohort (build_pooled_mask_a_inputs
+# / build_pooled_gen_inputs).  Their bootstrap parameter draws are still needed *in memory*
+# for the cross-genotype ratio tables below, but nothing loads their "<base> fit results"
+# cache -- every panel plots the pooled Control curve instead of the Control-only arm.
+POOLING_ONLY_BASES = frozenset(
+    f"{base} {metric}"
+    for base in ("Sibling A", "Sibling B Gen", "Sibling C Gen")
+    for metric, *_rest in config.CURVE_FIT_SPECS)
+
+
+def build_pooled_mask_a_inputs(all_data, metrics, save_dir, overwrite):
+    """
+    Assemble the pooled Control+Wildtype Mask-A curve-fit inputs
+
+    Parameters
+    ----------
+    all_data : dict
+        Figure-data dict; must already contain both ingredients.
+    metrics : iterable of str
+        Metric names to build (keys of ``SPEC_BY_DATA_TYPE``).
+    save_dir : str or pathlib.Path
+        figure_data directory to write the payloads into.
+    overwrite : bool
+        Forwarded to ``utils.save_curve_fit_input``.
+
+    Returns
+    -------
+    dict
+        ``{"<base> fit input": payload}`` for every metric successfully built, ready to be
+        merged into ``all_data`` so the main fit loop picks them up in the same run.
+    """
+    built = {}
+    for metric in metrics:
+        control_payload = all_data.get(f"Sibling A {metric} fit input")
+        tidy = all_data.get(f"Wildtype two day {metric} tidy")
+        if control_payload is None or tidy is None:
+            missing = "Sibling A fit input" if control_payload is None else "Wildtype two day tidy"
+            print(f"[pooled skip] {metric}: {missing} missing — run the producers first.")
+            continue
+        control_df = control_payload["data_df"][_TIDY_COLS]
+        wildtype_df = tidy[(tidy["Session"] == 1) & (tidy["Mask"] == "A")][_TIDY_COLS]
+        overlap = set(control_df["Animal"]) & set(wildtype_df["Animal"])
+        if overlap:
+            raise ValueError(f"pooled Mask-A {metric}: animals in both cohorts {sorted(overlap)} "
+                             "would be double-counted by the animal-level bootstrap")
+        pooled_df = pd.concat([control_df, wildtype_df], ignore_index=True)
+        base = f"{POOLED_A_BASE} {metric}"
+        utils.save_curve_fit_input(base, pooled_df, metric, POOLED_A_X_GRID_MAX,
+                                   save_dir, overwrite=overwrite)
+        built[f"{base}{CURVE_FIT_INPUT_SUFFIX}"] = {"data_df": pooled_df, "data_type": metric,
+                                                    "x_grid_max": POOLED_A_X_GRID_MAX}
+        print(f"[pooled] {base}: {len(pooled_df)} rows, "
+              f"{control_df['Animal'].nunique()} Control + {wildtype_df['Animal'].nunique()} "
+              f"Wildtype = {pooled_df['Animal'].nunique()} animals")
+    return built
+
+
+# Generalization masks pooled across the two control cohorts. Restricted to B and C: the
+# "Repeat A" condition has no protocol-matched wildtype counterpart
+GEN_POOL_MASKS = [("B Gen", "B"), ("C Gen", "C")]
+
+
+def build_pooled_gen_inputs(all_data, metrics, save_dir, overwrite):
+    """
+    Assemble pooled Control+Wildtype Mask-B / Mask-C generalization curve-fit inputs
+
+    Returns
+    -------
+    dict
+        ``{"<base> fit input": payload}`` for each mask/metric built, ready to merge into
+        ``all_data`` so the main fit loop picks them up in the same run.
+    """
+    built = {}
+    for metric in metrics:
+        tidy = all_data.get(f"Wildtype two day {metric} tidy")
+        if tidy is None:
+            print(f"[pooled gen skip] {metric}: 'Wildtype two day {metric} tidy' missing.")
+            continue
+        day2 = tidy[tidy["Session"] >= 2]
+        first_seen = day2.groupby(["Animal", "Mask"], as_index=False)["Session"].min()
+        for base_suffix, mask in GEN_POOL_MASKS:
+            control_payload = all_data.get(f"Sibling {base_suffix} {metric} fit input")
+            if control_payload is None:
+                print(f"[pooled gen skip] {metric} {base_suffix}: Control fit input missing.")
+                continue
+            control_df = control_payload["data_df"][_TIDY_COLS]
+            wildtype_df = day2.merge(first_seen[first_seen["Mask"] == mask],
+                                     on=["Animal", "Mask", "Session"])[_TIDY_COLS]
+            overlap = set(control_df["Animal"]) & set(wildtype_df["Animal"])
+            if overlap:
+                raise ValueError(f"pooled {base_suffix} {metric}: animals in both cohorts "
+                                 f"{sorted(overlap)} would be double-counted")
+            pooled_df = pd.concat([control_df, wildtype_df], ignore_index=True)
+            base = f"{config.POOLED_CONTROL_KEY} {base_suffix} {metric}"
+            utils.save_curve_fit_input(base, pooled_df, metric, control_payload["x_grid_max"],
+                                       save_dir, overwrite=overwrite)
+            built[f"{base}{CURVE_FIT_INPUT_SUFFIX}"] = {
+                "data_df": pooled_df, "data_type": metric,
+                "x_grid_max": control_payload["x_grid_max"]}
+            print(f"[pooled gen] {base}: {len(pooled_df)} rows, "
+                  f"{control_df['Animal'].nunique()} Control + "
+                  f"{wildtype_df['Animal'].nunique()} Wildtype = "
+                  f"{pooled_df['Animal'].nunique()} animals")
+    return built
 
 def _nan_saturated(arr, lb, ub, eps_frac=1e-3):
     """
@@ -328,15 +427,6 @@ def compute_two_day_mask_ratio_table(params_dict, metric, param_names, param_bou
                                      reference_key=TWO_DAY_REFERENCE_KEY):
     """
     Per-mask Day-2/Day-1 within-subject summary ratio over the "settled" Day-2 sessions.
-
-    Like the ``Session=Mask="all"`` row of :func:`compute_two_day_ratio_table`, but
-    instead of medianing over *all* Day-2 groups it produces one summary row per mask:
-    for each parameter and each mask in ``masks``, the bootstrap median ratio is taken
-    across only the late Day-2 ``sessions`` (default Day2-2/2-3/2-4) of that mask,
-    still relative to the Day-1 ``reference_key`` so the comparison stays within-subject.
-    Returns the same columns as :func:`compute_two_day_ratio_table`, with
-    ``Session="late"`` and ``Mask`` set to the mask. Applies the shared estimator
-    policy (asymptote → ``*_late``, rate → NaN-saturated); see the module helpers.
     """
     ref_df = params_dict[reference_key]
     # Which masks actually have late-session draws — warn once for any that don't.
@@ -449,17 +539,16 @@ def main():
             "Run the producer gen_*.py scripts first (with --overwrite)."
         )
 
+    pooled_inputs = build_pooled_mask_a_inputs(all_data, SPEC_BY_DATA_TYPE, save_dir, args.overwrite)
+    pooled_inputs.update(build_pooled_gen_inputs(all_data, SPEC_BY_DATA_TYPE, save_dir, args.overwrite))
+    all_data.update(pooled_inputs)
+    input_keys = sorted(set(input_keys) | set(pooled_inputs))
+
     print(f"Found {len(input_keys)} curve-fit inputs in {save_dir}")
     print(f"seed={args.seed}, bootstrap_iterations={args.bootstrap_iterations}, overwrite={args.overwrite}\n")
 
-    # Bootstrap params produced in THIS run, keyed by base (for cross-genotype ratios below;
-    # they are not in all_data, which was loaded once before this loop wrote them).
     produced_params = {}
-    # Observed max-traverse per base, for the in-range late-performance t_late of the
-    # independent (cross-genotype / generalization) ratios below.
     produced_tmax = {}
-    # Raw tidy fit frames (columns b/Value/Animal), retained for the model-free
-    # late-window robustness check on the independent-cohort ratios below.
     produced_data = {}
     for key in input_keys:
         base = key[: -len(CURVE_FIT_INPUT_SUFFIX)]
@@ -482,27 +571,17 @@ def main():
             return_param_samples=True,
         )
 
-        utils.save_modular_data(f"{base} fit results", (bs, ds, summary_df, bootstrap_curves), save_dir, overwrite=args.overwrite)
-        # Raw per-iteration parameter draws, for cross-group ratio CIs (bootstrap_ratio_ci).
-        utils.save_modular_data(f"{base} bootstrap params", param_samples, save_dir, overwrite=args.overwrite)
+        if base not in POOLING_ONLY_BASES:
+            utils.save_modular_data(f"{base} fit results", (bs, ds, summary_df, bootstrap_curves), save_dir, overwrite=args.overwrite)
+        # Raw per-iteration parameter draws (for cross-group ratio CIs via bootstrap_ratio_ci)
+        # stay in memory only: every consumer of them is a ratio table built further down in
+        # this same run, so caching one file per fit bought nothing.  The two-day draws that
+        # *are* cached come from gen_wildtype_two_day_data.py, not this loop.
         produced_params[base] = param_samples
         produced_tmax[base] = int(np.nanmax(bs))
         produced_data[base] = data_df
 
-        # n=3 control cohort: also fit each animal independently (no bootstrap). Its
-        # animal-level bootstrap CI is degenerate (~6 distinct resamples), so the
-        # First-Mask-A supplement shows per-animal parameter points instead — matching
-        # the raw-trace control treatment in plot_ac_rapid.py.
-        if base in ("Control A duration", "Control A turn error rate"):
-            per_animal_df = utils.fit_per_animal(
-                data_df, p0=p0, lower_bounds=lower_bounds,
-                upper_bounds=upper_bounds, params_name=params_name)
-            utils.save_modular_data(f"{base} per-animal params", per_animal_df, save_dir, overwrite=args.overwrite)
-
     # --- Two-day Day-2 / Day-1 within-subject parameter ratios -------------------
-    # Derived from the paired (shared-resample) bootstrap params that
-    # gen_wildtype_two_day_data.py writes; turned into per-(session, mask) and
-    # across-combinations ratio CIs (one table per metric, plus a combined table).
     df_list = []
     mask_df_list = []
     cb_df_list = []
@@ -525,13 +604,11 @@ def main():
         t_late = min(int(np.nanmax(bs)) for (bs, *_rest) in all_data[fit_key].values())
         params_name, param_bounds = names_and_bounds(metric)
         table = compute_two_day_ratio_table(params_dict, metric, params_name, param_bounds, t_late)
-        utils.save_modular_data(f"Wildtype two day {metric} param ratios", table, save_dir, overwrite=args.overwrite)
         _log_saturation(table, f"Wildtype two day {metric} param ratios")
         df_list.append(table)
 
         # Per-mask summary over the settled Day-2 sessions (Day2-2/2-3/2-4), vs Day-1 A.
         mask_table = compute_two_day_mask_ratio_table(params_dict, metric, params_name, param_bounds, t_late)
-        utils.save_modular_data(f"Wildtype two day {metric} mask param ratios", mask_table, save_dir, overwrite=args.overwrite)
         _log_saturation(mask_table, f"Wildtype two day {metric} mask param ratios")
         mask_df_list.append(mask_table)
 
@@ -539,7 +616,6 @@ def main():
         cb_table = compute_day21_mask_cb_ratio_table(params_dict, metric, params_name, param_bounds, t_late,
                                                      numerator_mask="B", denominator_mask="C")
         if not cb_table.empty:
-            utils.save_modular_data(f"Wildtype day21 {metric} mask BC param ratios", cb_table, save_dir, overwrite=args.overwrite)
             _log_saturation(cb_table, f"Wildtype day21 {metric} mask BC param ratios")
             cb_df_list.append(cb_table)
 
@@ -570,13 +646,8 @@ def main():
     if cb_df_list:
         # Combined cross-mask B/C table consumed by plot_day2.py (panel G).
         utils.save_modular_data("Wildtype day21 mask BC param ratios", pd.concat(cb_df_list, ignore_index=True), save_dir, overwrite=args.overwrite)
-    if rob_df_list:
-        utils.save_modular_data("Wildtype two day ratio robustness", pd.concat(rob_df_list, ignore_index=True), save_dir, overwrite=args.overwrite)
 
     # --- Cross-genotype Mask-A parameter ratios: Acortical / Control and Acortical / Wildtype ---
-    # Independent-cohort ratios of the fitted Mask-A learning-curve parameters. Acortical and
-    # Control come from this run's own fit loop (produced_params); Wildtype is the BL6J Day-1
-    # Mask-A fit from gen_wildtype_two_day_data.py (the (1, "A") entry of its two-day params).
     cg_df_list = []
     for metric in SPEC_BY_DATA_TYPE:
         acortical = produced_params.get(f"Acortical A {metric}")
@@ -586,11 +657,11 @@ def main():
         params_name, param_bounds = names_and_bounds(metric)
         ac_tmax = produced_tmax[f"Acortical A {metric}"]
         numerators = []  # (label, numerator_df, numerator_tmax)
-        control = produced_params.get(f"Control A {metric}")
+        control = produced_params.get(f"Sibling A {metric}")
         if control is not None:
-            numerators.append(("Control/Acortical", control, produced_tmax[f"Control A {metric}"]))
+            numerators.append(("Sibling/Acortical", control, produced_tmax[f"Sibling A {metric}"]))
         else:
-            print(f"[ratios warn] {metric}: 'Control A {metric}' params missing — skipping Control/Acortical.")
+            print(f"[ratios warn] {metric}: 'Sibling A {metric}' params missing — skipping Sibling/Acortical.")
         wt_dict = all_data.get(f"Wildtype two day {metric} bootstrap params")
         wt_fit = all_data.get(f"Wildtype two day {metric} fit results")
         if wt_dict is not None and TWO_DAY_REFERENCE_KEY in wt_dict and wt_fit is not None:
@@ -598,6 +669,13 @@ def main():
             numerators.append(("Wildtype/Acortical", wt_dict[TWO_DAY_REFERENCE_KEY], wt_tmax))
         else:
             print(f"[ratios warn] {metric}: Wildtype Day-1 Mask-A params missing — skipping Wildtype/Acortical.")
+        pooled = produced_params.get(f"{POOLED_A_BASE} {metric}")
+        if pooled is not None:
+            numerators.append((f"{config.POOLED_CONTROL_KEY}/Acortical", pooled,
+                               produced_tmax[f"{POOLED_A_BASE} {metric}"]))
+        else:
+            print(f"[ratios warn] {metric}: pooled '{POOLED_A_BASE} {metric}' params missing — "
+                  "skipping the merged-group ratio.")
 
         # t_late per comparison: in-range for both cohorts (min of their max-traverse).
         metric_tables = [compute_independent_ratio_table(num, acortical, metric, label,
@@ -605,7 +683,6 @@ def main():
                          for label, num, num_tmax in numerators]
         if metric_tables:
             table = pd.concat(metric_tables, ignore_index=True)
-            utils.save_modular_data(f"Acortical A {metric} genotype param ratios", table, save_dir, overwrite=args.overwrite)
             _log_saturation(table, f"Acortical A {metric} genotype param ratios")
             cg_df_list.append(table)
 
@@ -614,8 +691,6 @@ def main():
 
 
     # --- Acortical generalization Mask ratios: Repeat A / First A, Mask B / First A, Mask C / First A ---
-    # Independent-bootstrap ratios of the acortical generalization fits (produced this run) to the
-    # un-generalized First-A reference, for the generalization parameter panels. Acortical only.
     ACORTICAL_GEN_MASKS = [("Repeat A", "Acortical A repeat Gen"),
                            ("Mask B", "Acortical B Gen"),
                            ("Mask C", "Acortical C Gen")]
@@ -639,7 +714,6 @@ def main():
                                                                  params_name, param_bounds, t_late))
         if metric_tables:
             table = pd.concat(metric_tables, ignore_index=True)
-            utils.save_modular_data(f"Acortical generalization {metric} param ratios", table, save_dir, overwrite=args.overwrite)
             _log_saturation(table, f"Acortical generalization {metric} param ratios")
             gen_df_list.append(table)
 
@@ -648,9 +722,6 @@ def main():
 
 
     # --- Mask-D cross-genotype parameter ratios: Control/Wildtype and Acortical/Wildtype ---
-    # Independent-cohort duration ratios of the Mask-D fits, both against the Wildtype cohort (the
-    # slow reference), so the forest ratios sit at/below 1. Mask D is duration-only. Denominator is
-    # Wildtype (from gen_wildtype_d_data.py); numerators are the Control and Acortical Mask-D fits.
     maskd_df_list = []
     for metric in ["duration"]:  # Mask D has no turn-error-rate fit
         wildtype = produced_params.get(f"Wildtype D {metric}")
@@ -660,11 +731,11 @@ def main():
         params_name, param_bounds = names_and_bounds(metric)
         wt_tmax = produced_tmax[f"Wildtype D {metric}"]
         numerators = []  # (label, numerator_df, numerator_tmax)
-        control = produced_params.get(f"Control D {metric}")
+        control = produced_params.get(f"Sibling D {metric}")
         if control is not None:
-            numerators.append(("Control/Wildtype", control, produced_tmax[f"Control D {metric}"]))
+            numerators.append(("Sibling/Wildtype", control, produced_tmax[f"Sibling D {metric}"]))
         else:
-            print(f"[ratios warn] {metric}: 'Control D {metric}' params missing — skipping Control/Wildtype.")
+            print(f"[ratios warn] {metric}: 'Sibling D {metric}' params missing — skipping Sibling/Wildtype.")
         acortical = produced_params.get(f"Acortical D Gen {metric}")
         if acortical is not None:
             numerators.append(("Acortical/Wildtype", acortical, produced_tmax[f"Acortical D Gen {metric}"]))
@@ -677,7 +748,6 @@ def main():
                          for label, num, num_tmax in numerators]
         if metric_tables:
             table = pd.concat(metric_tables, ignore_index=True)
-            utils.save_modular_data(f"Mask D {metric} genotype param ratios", table, save_dir, overwrite=args.overwrite)
             _log_saturation(table, f"Mask D {metric} genotype param ratios")
             maskd_df_list.append(table)
 
@@ -685,78 +755,40 @@ def main():
         utils.save_modular_data("Mask D genotype param ratios", pd.concat(maskd_df_list, ignore_index=True), save_dir, overwrite=args.overwrite)
 
 
-    # --- Generalization cross-genotype parameter ratios: Control / Acortical, per mask ---
-    # Independent-cohort ratios of the Control generalization fits to the Acortical generalization
-    # fits, for each generalization mask and both metrics (Comparison = mask label). Distinct from
-    # "Acortical generalization param ratios" (which is Acortical-internal Mask/First A).
+    # Mask labels -> fit-base suffix, shared with the merged-reference ratios below.
+    # The Control-only (Sibling/Acortical) form of these ratios used to be tabulated here
+    # too; it was superseded by the merged-reference block that follows, whose pooled
+    # Control cohort is what fig:ac_curve_fit_supp actually plots.
     GEN_GENOTYPE_MASKS = [("Repeat A", "A repeat Gen"), ("Mask B", "B Gen"), ("Mask C", "C Gen")]
-    gen_gt_df_list = []
+
+    # --- Merged-reference generalization ratios: Control / Acortical --------------------
+    POOLED_GEN_NUMERATORS = [("Repeat A", "Sibling A repeat Gen"),
+                             ("Mask B", f"{config.POOLED_CONTROL_KEY} B Gen"),
+                             ("Mask C", f"{config.POOLED_CONTROL_KEY} C Gen")]
+    pooled_gen_df_list = []
     for metric in SPEC_BY_DATA_TYPE:
         params_name, param_bounds = names_and_bounds(metric)
         metric_tables = []
-        for label, mask_base in GEN_GENOTYPE_MASKS:
-            num = produced_params.get(f"Control {mask_base} {metric}")
-            den = produced_params.get(f"Acortical {mask_base} {metric}")
+        for label, num_base in POOLED_GEN_NUMERATORS:
+            den_base = f"Acortical {dict(GEN_GENOTYPE_MASKS)[label]}"
+            num = produced_params.get(f"{num_base} {metric}")
+            den = produced_params.get(f"{den_base} {metric}")
             if num is None or den is None:
-                print(f"[ratios warn] {metric}: '{mask_base} {metric}' Control or Acortical params "
-                      f"missing — skipping {label} Control/Acortical (run gen_ac_generalization.py first).")
+                print(f"[ratios warn] {metric}: pooled {label} numerator or Acortical "
+                      f"denominator missing — skipping.")
                 continue
-            t_late = min(produced_tmax[f"Control {mask_base} {metric}"],
-                         produced_tmax[f"Acortical {mask_base} {metric}"])
+            t_late = min(produced_tmax[f"{num_base} {metric}"], produced_tmax[f"{den_base} {metric}"])
             metric_tables.append(compute_independent_ratio_table(num, den, metric, label,
                                                                  params_name, param_bounds, t_late))
         if metric_tables:
             table = pd.concat(metric_tables, ignore_index=True)
-            utils.save_modular_data(f"Acortical generalization {metric} genotype param ratios", table, save_dir, overwrite=args.overwrite)
-            _log_saturation(table, f"Acortical generalization {metric} genotype param ratios")
-            gen_gt_df_list.append(table)
+            _log_saturation(table, f"{config.POOLED_CONTROL_KEY} generalization {metric} genotype param ratios")
+            pooled_gen_df_list.append(table)
 
-    if gen_gt_df_list:
-        utils.save_modular_data("Acortical generalization genotype param ratios", pd.concat(gen_gt_df_list, ignore_index=True), save_dir, overwrite=args.overwrite)
-
-
-    # --- Generalization Wildtype/Acortical ratios: pooled settled Day-2 Wildtype vs Acortical gen ---
-    # Cross-genotype counterpart of the Acortical-denominator generalization table, but the numerator
-    # is the Wildtype settled Day-2 re-exposure (Day2-2/2-3/2-4 = TWO_DAY_LATE_SESSIONS), pooled per
-    # bootstrap iteration (median across sessions) then ratioed against the Acortical generalization
-    # fit for the matching mask. Independent cohorts, so require_aligned=False. Wildtype mask A maps to
-    # the Acortical "Repeat A" re-exposure condition; B/C map to Mask B / Mask C.
-    WT_GEN_MASKS = [("Repeat A", "A repeat Gen", "A"), ("Mask B", "B Gen", "B"), ("Mask C", "C Gen", "C")]
-    wt_gen_df_list = []
-    for metric in SPEC_BY_DATA_TYPE:
-        wt_bp = all_data.get(f"Wildtype two day {metric} bootstrap params")
-        wt_fr = all_data.get(f"Wildtype two day {metric} fit results")
-        if wt_bp is None or wt_fr is None:
-            print(f"[ratios skip] Wildtype two day {metric} params/results missing — run gen_wildtype_two_day_data.py first.")
-            continue
-        params_name, param_bounds = names_and_bounds(metric)
-        rows = []
-        for label, ac_base, wt_mask in WT_GEN_MASKS:
-            den = produced_params.get(f"Acortical {ac_base} {metric}")
-            if den is None:
-                print(f"[ratios warn] {metric}: 'Acortical {ac_base} {metric}' missing — skipping {label} Wildtype/Acortical.")
-                continue
-            sessions = [s for s in TWO_DAY_LATE_SESSIONS if (s, wt_mask) in wt_bp]
-            if not sessions:
-                print(f"[ratios warn] {metric}: no settled Day-2 sessions for Wildtype mask {wt_mask!r} — skipping {label}.")
-                continue
-            num_dfs = [wt_bp[(s, wt_mask)] for s in sessions]
-            # t_late in-range for every group being compared (Wildtype sessions + Acortical).
-            t_late = min([int(np.nanmax(wt_fr[(s, wt_mask)][0])) for s in sessions]
-                         + [produced_tmax[f"Acortical {ac_base} {metric}"]])
-            for param in params_name:
-                out_param, *stats = _summary_ratio_row(num_dfs, den, param, params_name,
-                                                       param_bounds, t_late, require_aligned=False)
-                rows.append({"Metric": metric, "Parameter": out_param, "Comparison": label,
-                             **_ratio_cols(*stats)})
-        if rows:
-            table = pd.DataFrame(rows)
-            utils.save_modular_data(f"Wildtype generalization {metric} genotype param ratios", table, save_dir, overwrite=args.overwrite)
-            _log_saturation(table, f"Wildtype generalization {metric} genotype param ratios")
-            wt_gen_df_list.append(table)
-
-    if wt_gen_df_list:
-        utils.save_modular_data("Wildtype generalization genotype param ratios", pd.concat(wt_gen_df_list, ignore_index=True), save_dir, overwrite=args.overwrite)
+    if pooled_gen_df_list:
+        utils.save_modular_data(f"{config.POOLED_CONTROL_KEY} generalization genotype param ratios",
+                                pd.concat(pooled_gen_df_list, ignore_index=True), save_dir,
+                                overwrite=args.overwrite)
 
 if __name__ == "__main__":
     main()

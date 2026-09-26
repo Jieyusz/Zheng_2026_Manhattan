@@ -9,53 +9,18 @@ from scipy.optimize import curve_fit
 import warnings
 from manhattan_maze.utils import exponential_func
 
-__all__ = ['permutation_test', 'get_bootstrap_curve_confidence_intervals', 'fit_traverse_data_df_with_bootstrap', 'fit_grouped_data_df_with_bootstrap', 'fit_grouped_data_df_with_shared_bootstrap', 'fit_per_animal', 'bootstrap_ratio_ci', 'bootstrap_summary_ratio_ci', 'relative_performance']
+__all__ = ['get_bootstrap_curve_confidence_intervals', 'fit_traverse_data_df_with_bootstrap', 'fit_grouped_data_df_with_bootstrap', 'fit_grouped_data_df_with_shared_bootstrap', 'bootstrap_ratio_ci', 'bootstrap_summary_ratio_ci', 'relative_performance', 'ALPHA', 'BOOTSTRAP_ITERATIONS']
 
-def permutation_test(data_dict, n_permutations=1000):
-    """
-    Two-sample permutation test for difference in means.
+#: Two-sided significance level for every bootstrap CI reported in the paper (95% CI).
+#: Recorded into each fit's summary frame as ``alpha`` / ``confidence_level``.
+ALPHA = 0.05
 
-    Parameters
-    ----------
-    data_dict : dict of {any: array-like}
-        Must contain exactly two entries.  Keys are group labels; values are
-        1-D data arrays.
-    n_permutations : int, default 1000
-        Number of random permutations.
-
-    Returns
-    -------
-    float
-        Two-tailed p-value: fraction of permutations whose absolute mean
-        difference equals or exceeds the observed difference.
-    """
-    group_names = list(data_dict.keys())
-    group_data = [data_dict[name] for name in group_names]
-
-    observed_diff = np.mean(group_data[0]) - np.mean(group_data[1])
-
-    combined_data = np.concatenate(group_data)
-    count_greater = 0
-
-    for _ in range(n_permutations):
-        np.random.shuffle(combined_data)
-        permuted_group_1 = combined_data[:len(group_data[0])]
-        permuted_group_2 = combined_data[len(group_data[0]):]
-        permuted_diff = np.mean(permuted_group_1) - np.mean(permuted_group_2)
-
-        if abs(permuted_diff) >= abs(observed_diff):
-            count_greater += 1
-
-    p_value = count_greater / n_permutations
-    return p_value
+#: Animal-level bootstrap resamples per fit.  ``gen_curve_fits.py`` overrides this
+#: from the command line; every other caller uses it as-is.
+BOOTSTRAP_ITERATIONS = 1000
 
 
-def get_bootstrap_curve_confidence_intervals(
-    bootstrap_results,
-    func,
-    x_grid,
-    alpha=0.05,
-):
+def get_bootstrap_curve_confidence_intervals(bootstrap_results, x_grid):
     """
     Compute bootstrap confidence intervals for the fitted curve.
 
@@ -64,14 +29,8 @@ def get_bootstrap_curve_confidence_intervals(
     bootstrap_results : array-like, shape (n_bootstraps, n_params)
         Bootstrap parameter estimates.
 
-    func : callable
-        Curve function.
-
     x_grid : ndarray
         X-values at which to evaluate the curve.
-
-    alpha : float
-        Significance level.
 
     Returns
     -------
@@ -81,12 +40,12 @@ def get_bootstrap_curve_confidence_intervals(
     """
 
     bootstrap_predictions = np.array([
-        func(x_grid, *params)
+        exponential_func(x_grid, *params)
         for params in bootstrap_results
     ])
 
-    lower_pct = 100 * alpha / 2
-    upper_pct = 100 * (1 - alpha / 2)
+    lower_pct = 100 * ALPHA / 2
+    upper_pct = 100 * (1 - ALPHA / 2)
 
     curve_ci_lower = np.percentile(
         bootstrap_predictions,
@@ -197,7 +156,7 @@ def _run_bootstrap_curve_fits(animal_arrays, func, p0, lower_bounds, upper_bound
     return bootstrap_array
 
 
-def _bootstrap_param_cis(bootstrap_array, alpha):
+def _bootstrap_param_cis(bootstrap_array):
     """
     Reduce bootstrap parameter estimates to a median and percentile CI per parameter.
 
@@ -206,15 +165,15 @@ def _bootstrap_param_cis(bootstrap_array, alpha):
     tuple of ndarray
         ``(median_params, ci_lower, ci_upper)``, each of shape ``(n_params,)``.
     """
-    lower_pct = 100 * alpha / 2
-    upper_pct = 100 * (1 - alpha / 2)
+    lower_pct = 100 * ALPHA / 2
+    upper_pct = 100 * (1 - ALPHA / 2)
     median_params = np.median(bootstrap_array, axis=0)
     ci_lower = np.percentile(bootstrap_array, lower_pct, axis=0)
     ci_upper = np.percentile(bootstrap_array, upper_pct, axis=0)
     return median_params, ci_lower, ci_upper
 
 
-def _build_summary_df(params_name, median_params, ci_lower, ci_upper, alpha, n_successful):
+def _build_summary_df(params_name, median_params, ci_lower, ci_upper, n_successful):
     """
     Assemble the parameter summary DataFrame (with bootstrap metadata in ``.attrs``).
 
@@ -233,8 +192,8 @@ def _build_summary_df(params_name, median_params, ci_lower, ci_upper, alpha, n_s
     })
     summary_df.attrs = {
         "n_bootstrap_iterations": n_successful,
-        "alpha": alpha,
-        "confidence_level": (1 - alpha) * 100,
+        "alpha": ALPHA,
+        "confidence_level": (1 - ALPHA) * 100,
         "method": "Animal-level bootstrap percentile CI",
         "resampling_level": "Animal",
     }
@@ -247,10 +206,8 @@ def fit_traverse_data_df_with_bootstrap(
         lower_bounds,
         upper_bounds,
         params_name=None,
-        func=None,
         x_grid=np.linspace(1, 20, 100),
-        bootstrap_iterations=1000,
-        alpha=0.05,
+        bootstrap_iterations=BOOTSTRAP_ITERATIONS,
         seed=None,
         return_param_samples=False,
 ):
@@ -266,22 +223,17 @@ def fit_traverse_data_df_with_bootstrap(
         Tidy dataframe with columns "Animal" (str), "b" (int, 1-based traverse index),
         and "Value" (float, metric value).  NaN values in "Value" are dropped per animal.
     p0 : array-like
-        Initial parameter guesses for ``func``.
+        Initial parameter guesses for :func:`exponential_func`.
     lower_bounds : array-like
-        Lower bounds for each parameter in ``func``.
+        Lower bounds for each parameter.
     upper_bounds : array-like
-        Upper bounds for each parameter in ``func``.
+        Upper bounds for each parameter.
     params_name : list of str or None
         Parameter names for the summary DataFrame.  Defaults to ["param_0", ...].
-    func : callable or None
-        Model function with signature ``f(x, *params) → ndarray``.
-        Defaults to :func:`exponential_func`.
     x_grid : ndarray, default linspace(1, 20, 100)
         X-values at which to evaluate bootstrap curves.
-    bootstrap_iterations : int, default 1000
+    bootstrap_iterations : int, default :data:`BOOTSTRAP_ITERATIONS`
         Number of bootstrap resamples.
-    alpha : float, default 0.05
-        Significance level for confidence intervals.
     seed : int or None, default None
         Seed for the animal-level resampling RNG.  ``None`` preserves the legacy
         behaviour (draws from the global NumPy RNG); pass an int for reproducible
@@ -311,8 +263,6 @@ def fit_traverse_data_df_with_bootstrap(
     Bootstrap CI uses the percentile method on 1000 bootstrap parameter estimates.
     Fewer than 90% convergence triggers a warning but does not raise an error.
     """
-    if func is None:
-        func = exponential_func
     rng = np.random if seed is None else np.random.default_rng(seed)
 
     # Per-animal arrays (the bootstrap resampling unit) and the full-data originals.
@@ -321,68 +271,23 @@ def fit_traverse_data_df_with_bootstrap(
 
     # Animal-level bootstrap: one converged fit per iteration.
     bootstrap_array = _run_bootstrap_curve_fits(
-        animal_arrays, func, p0, lower_bounds, upper_bounds, bootstrap_iterations, rng)
+        animal_arrays, exponential_func, p0, lower_bounds, upper_bounds, bootstrap_iterations, rng)
 
     # Parameter CIs, curve CIs (central curve = bootstrap-median params), and summary.
-    median_params, ci_lower, ci_upper = _bootstrap_param_cis(bootstrap_array, alpha)
+    median_params, ci_lower, ci_upper = _bootstrap_param_cis(bootstrap_array)
     x_grid, curve_lower, curve_upper = get_bootstrap_curve_confidence_intervals(
-        bootstrap_array, func=func, x_grid=x_grid, alpha=alpha)
-    central_curve = func(x_grid, *median_params)
+        bootstrap_array, x_grid=x_grid)
+    central_curve = exponential_func(x_grid, *median_params)
     bootstrap_curves = (x_grid, curve_lower, central_curve, curve_upper)
 
     summary_df = _build_summary_df(
-        params_name, median_params, ci_lower, ci_upper, alpha, bootstrap_array.shape[0])
+        params_name, median_params, ci_lower, ci_upper, bootstrap_array.shape[0])
 
     if return_param_samples:
         param_samples = pd.DataFrame(bootstrap_array, columns=summary_df["Parameter"].tolist())
         return bs, ds, summary_df, bootstrap_curves, param_samples
     return bs, ds, summary_df, bootstrap_curves
 
-
-def fit_per_animal(data_df, p0, lower_bounds, upper_bounds, params_name, func=exponential_func):
-    """
-    Fit the learning curve once per animal (no bootstrap), returning per-animal params.
-
-    Companion to :func:`fit_traverse_data_df_with_bootstrap` for cohorts too small
-    for a meaningful animal-level bootstrap CI — the n=3 control cohort yields only
-    ~6 distinct resamples, so its bootstrap CI is degenerate (see
-    ``scripts/plot_ac_rapid.py``). Rather than draw that CI, each animal is fit
-    independently so the cohort can be shown as individual per-animal parameter
-    points. Reuses :func:`_build_animal_arrays` (the same per-animal ``(b, value)``
-    split the bootstrap resamples) and the same ``scipy.optimize.curve_fit`` call.
-
-    Parameters
-    ----------
-    data_df : pd.DataFrame
-        Tidy frame with columns "Animal" (str), "b" (int, 1-based traverse index),
-        and "Value" (float).  NaN "Value" rows are dropped per animal.
-    p0, lower_bounds, upper_bounds : array-like
-        Initial guess and per-parameter bounds passed to ``scipy.optimize.curve_fit``.
-    params_name : list of str
-        Parameter names, in model-argument order; become the output columns.
-    func : callable, default :func:`exponential_func`
-        Model function with signature ``f(x, *params) -> ndarray``.
-
-    Returns
-    -------
-    pd.DataFrame
-        One row per ``Animal`` (an ``"Animal"`` column) plus one column per name in
-        ``params_name``.  An animal whose fit fails to converge gets NaN parameters.
-    """
-    animal_arrays = _build_animal_arrays(data_df)
-    rows = []
-    for animal, (b, value) in animal_arrays.items():
-        try:
-            popt, _ = curve_fit(
-                func, b, value,
-                p0=p0,
-                bounds=(lower_bounds, upper_bounds),
-                maxfev=10000,
-            )
-        except RuntimeError:
-            popt = [np.nan] * len(params_name)
-        rows.append({"Animal": animal, **dict(zip(params_name, popt))})
-    return pd.DataFrame(rows, columns=["Animal", *params_name])
 
 
 def fit_grouped_data_df_with_bootstrap(
@@ -393,20 +298,10 @@ def fit_grouped_data_df_with_bootstrap(
         lower_bounds,
         upper_bounds,
         params_name=None,
-        func=None,
-        bootstrap_iterations=1000,
-        alpha=0.05,
         seed=None,
-        return_param_samples=False,
 ):
     """
     Fit the bootstrap learning curve separately for each group of a tidy frame.
-
-    Thin wrapper over :func:`fit_traverse_data_df_with_bootstrap`: it splits
-    ``data_df`` by ``group_cols`` and fits each subset with the standard pipeline,
-    so every group's result has the same format as a single-group fit. Group
-    identity is carried by the returned dict key (not baked into the result),
-    which keeps the fit payload uniform across the whole codebase.
 
     Parameters
     ----------
@@ -419,39 +314,23 @@ def fit_grouped_data_df_with_bootstrap(
         Bootstrap-curve x-grid.  Either a shared array, or a callable
         ``group_key -> ndarray`` when the grid depends on the group (e.g. a
         per-session traverse count).
-    p0, lower_bounds, upper_bounds, params_name, func, bootstrap_iterations, alpha, seed
+    p0, lower_bounds, upper_bounds, params_name, seed
         Forwarded unchanged to :func:`fit_traverse_data_df_with_bootstrap`.  The
         same ``seed`` is used for every group; groups are independent by virtue of
         distinct animal pools.
-    return_param_samples : bool, default False
-        If True, also return the per-group raw bootstrap parameter draws.
 
     Returns
     -------
     results : dict
         ``{group_key: (bs, ds, summary_df, bootstrap_curves)}``.
-    param_samples : dict
-        Only when ``return_param_samples=True``: ``{group_key: param_samples_df}``.
     """
     results = {}
-    param_samples = {}
     for group_key, sub_df in data_df.groupby(group_cols):
         grid = x_grid(group_key) if callable(x_grid) else x_grid
-        out = fit_traverse_data_df_with_bootstrap(
+        results[group_key] = fit_traverse_data_df_with_bootstrap(
             sub_df, p0=p0, lower_bounds=lower_bounds, upper_bounds=upper_bounds,
-            params_name=params_name, func=func, x_grid=grid,
-            bootstrap_iterations=bootstrap_iterations, alpha=alpha, seed=seed,
-            return_param_samples=return_param_samples,
+            params_name=params_name, x_grid=grid, seed=seed,
         )
-        if return_param_samples:
-            bs, ds, summary_df, bootstrap_curves, samples = out
-            results[group_key] = (bs, ds, summary_df, bootstrap_curves)
-            param_samples[group_key] = samples
-        else:
-            results[group_key] = out
-
-    if return_param_samples:
-        return results, param_samples
     return results
 
 
@@ -463,26 +342,10 @@ def fit_grouped_data_df_with_shared_bootstrap(
         lower_bounds,
         upper_bounds,
         params_name=None,
-        func=None,
-        bootstrap_iterations=1000,
-        alpha=0.05,
         seed=None,
 ):
     """
-    Joint animal-level bootstrap across groups, for within-subject comparisons.
-
-    Unlike :func:`fit_grouped_data_df_with_bootstrap` (which resamples each group's
-    animals independently), this resamples the **whole animal set once per
-    iteration** and refits every group on that same draw — each group using the
-    subset of resampled animals present in it.  The returned ``param_samples`` are
-    therefore **aligned by iteration across groups**: row ``b`` of every group is
-    the same animal resample, so a per-iteration ratio
-    ``group_b / reference_b`` (via :func:`bootstrap_ratio_ci`) is within-subject.
-
-    Each group's marginal ``summary_df`` / curves are computed from that group's
-    converged iterations (NaN rows — failed or empty fits — are excluded from the
-    marginal stats but **retained** in ``param_samples`` to preserve cross-group
-    alignment).
+    Joint animal-level bootstrap across groups, for within-subject comparisons
 
     Parameters
     ----------
@@ -492,7 +355,7 @@ def fit_grouped_data_df_with_shared_bootstrap(
         Column(s) to group by; the group key becomes the dict key.
     x_grid : ndarray or callable
         Shared array, or ``group_key -> ndarray`` when the grid is group-specific.
-    p0, lower_bounds, upper_bounds, params_name, func, bootstrap_iterations, alpha, seed
+    p0, lower_bounds, upper_bounds, params_name, seed
         As in :func:`fit_traverse_data_df_with_bootstrap`.
 
     Returns
@@ -500,11 +363,9 @@ def fit_grouped_data_df_with_shared_bootstrap(
     results : dict
         ``{group_key: (bs, ds, summary_df, bootstrap_curves)}`` (marginal per group).
     param_samples : dict
-        ``{group_key: param_samples_df}`` with exactly ``bootstrap_iterations`` rows
-        each, aligned across groups (NaN row where that group's fit failed).
+        ``{group_key: param_samples_df}`` with exactly :data:`BOOTSTRAP_ITERATIONS`
+        rows each, aligned across groups (NaN row where that group's fit failed).
     """
-    if func is None:
-        func = exponential_func
     rng = np.random if seed is None else np.random.default_rng(seed)
     n_params = len(p0)
 
@@ -519,9 +380,9 @@ def fit_grouped_data_df_with_shared_bootstrap(
     all_animals = list(data_df["Animal"].unique())
     group_keys = list(group_animal_arrays.keys())
     # Per-group (iteration x params) draws; NaN rows mark failed/empty fits.
-    draws = {g: np.full((bootstrap_iterations, n_params), np.nan) for g in group_keys}
+    draws = {g: np.full((BOOTSTRAP_ITERATIONS, n_params), np.nan) for g in group_keys}
 
-    for it in tqdm(range(bootstrap_iterations), desc="Shared bootstrapping curve fits"):
+    for it in tqdm(range(BOOTSTRAP_ITERATIONS), desc="Shared bootstrapping curve fits"):
         sampled_animals = rng.choice(all_animals, size=len(all_animals), replace=True)
         for g in group_keys:
             arrays = group_animal_arrays[g]
@@ -534,7 +395,7 @@ def fit_grouped_data_df_with_shared_bootstrap(
                 continue
             try:
                 popt_boot, _ = curve_fit(
-                    func, bs_boot, ds_boot, p0=p0,
+                    exponential_func, bs_boot, ds_boot, p0=p0,
                     bounds=(lower_bounds, upper_bounds), maxfev=10000)
                 draws[g][it] = popt_boot
             except RuntimeError:
@@ -549,22 +410,22 @@ def fit_grouped_data_df_with_shared_bootstrap(
         if n_successful == 0:
             warnings.warn(f"All shared-bootstrap fits failed for group {g!r}.")
             nan_params = np.full(n_params, np.nan)
-            summary_df = _build_summary_df(params_name, nan_params, nan_params, nan_params, alpha, 0)
+            summary_df = _build_summary_df(params_name, nan_params, nan_params, nan_params, 0)
             grid = grids[g]
             nan_curve = np.full_like(np.asarray(grid, dtype=float), np.nan)
             bootstrap_curves = (grid, nan_curve, nan_curve, nan_curve)
         else:
-            if n_successful < 0.9 * bootstrap_iterations:
+            if n_successful < 0.9 * BOOTSTRAP_ITERATIONS:
                 warnings.warn(
-                    f"Group {g!r}: only {n_successful}/{bootstrap_iterations} "
+                    f"Group {g!r}: only {n_successful}/{BOOTSTRAP_ITERATIONS} "
                     f"shared-bootstrap fits converged.")
-            median_params, ci_lower, ci_upper = _bootstrap_param_cis(valid, alpha)
+            median_params, ci_lower, ci_upper = _bootstrap_param_cis(valid)
             grid, curve_lower, curve_upper = get_bootstrap_curve_confidence_intervals(
-                valid, func=func, x_grid=grids[g], alpha=alpha)
-            central_curve = func(grid, *median_params)
+                valid, x_grid=grids[g])
+            central_curve = exponential_func(grid, *median_params)
             bootstrap_curves = (grid, curve_lower, central_curve, curve_upper)
             summary_df = _build_summary_df(
-                params_name, median_params, ci_lower, ci_upper, alpha, n_successful)
+                params_name, median_params, ci_lower, ci_upper, n_successful)
         bs, ds = originals[g]
         results[g] = (bs, ds, summary_df, bootstrap_curves)
         # Keep ALL iteration rows (NaN where failed) so rows align across groups.
@@ -573,31 +434,17 @@ def fit_grouped_data_df_with_shared_bootstrap(
     return results, param_samples
 
 
-def bootstrap_ratio_ci(numerator_samples, denominator_samples, alpha=0.05, require_aligned=False):
+def bootstrap_ratio_ci(numerator_samples, denominator_samples, require_aligned=False):
     """
-    Bootstrap confidence interval for the ratio of two fitted parameters.
-
-    Forms the ratio distribution by pairing the two groups' bootstrap parameter
-    draws iteration-wise.  For a *within-subject* ratio the two arrays must come
-    from a shared resample (see :func:`fit_grouped_data_df_with_shared_bootstrap`),
-    so row ``b`` of each is the same animal draw; for independently-fit groups the
-    order is arbitrary but pairing still yields a valid Monte-Carlo ratio
-    distribution.  If lengths differ, both are truncated to the shorter, and
-    non-finite paired ratios (a failed-fit NaN in either array, or a zero
-    denominator) are dropped.
+    Bootstrap confidence interval for the ratio of two fitted parameters
 
     Parameters
     ----------
     numerator_samples, denominator_samples : array-like
         1-D bootstrap parameter draws for the numerator and denominator (e.g. the
         ``D_0`` column of a Day-2 group's and the Day-1 reference's ``param_samples``).
-    alpha : float, default 0.05
-        Significance level; the CI spans the ``alpha/2`` and ``1 - alpha/2`` percentiles.
     require_aligned : bool, default False
-        If True, raise unless the two arrays have equal length.  Use for
-        within-subject ratios, where iteration-wise pairing is only meaningful when
-        both come from the same shared resample (equal length); a length mismatch
-        then signals a misaligned input rather than something to silently truncate.
+        If True, raise unless the two arrays have equal length.
 
     Returns
     -------
@@ -620,22 +467,23 @@ def bootstrap_ratio_ci(numerator_samples, denominator_samples, alpha=0.05, requi
         raise ValueError("No finite paired ratios; all paired iterations failed.")
     return (
         float(np.median(ratios)),
-        float(np.percentile(ratios, 100 * alpha / 2)),
-        float(np.percentile(ratios, 100 * (1 - alpha / 2))),
+        float(np.percentile(ratios, 100 * ALPHA / 2)),
+        float(np.percentile(ratios, 100 * (1 - ALPHA / 2))),
     )
 
 
-def bootstrap_summary_ratio_ci(numerator_samples_list, denominator_samples, alpha=0.05,
-                               reduce=np.nanmedian, require_aligned=False):
+def bootstrap_summary_ratio_ci(numerator_samples_list, denominator_samples,
+                               require_aligned=False):
     """
     Bootstrap CI for a summary ratio that reduces across several groups per iteration.
 
     Given a list of numerator draws (e.g. all 12 Day-2 ``(session, mask)`` groups)
     sharing one denominator (the Day-1 reference), all aligned by iteration via a
     shared-resample bootstrap, this computes the per-iteration ratios, reduces them
-    across the groups (default: median over groups), then returns the bootstrap CI
+    across the groups (NaN-aware median, so a group whose fit failed at an iteration
+    is ignored for that iteration), then returns the bootstrap CI
     of that per-iteration summary.  Implements
-    ``R_summary^(b) = reduce_g( numerator_g^(b) / denominator^(b) )``.
+    ``R_summary^(b) = nanmedian_g( numerator_g^(b) / denominator^(b) )``.
 
     Parameters
     ----------
@@ -643,11 +491,6 @@ def bootstrap_summary_ratio_ci(numerator_samples_list, denominator_samples, alph
         One 1-D bootstrap draw array per group (all the same iteration ordering).
     denominator_samples : array-like
         Shared denominator draws (the reference group).
-    alpha : float, default 0.05
-        Significance level for the percentile CI.
-    reduce : callable, default ``np.nanmedian``
-        Per-iteration reduction across groups (axis 0); NaN-aware so groups whose
-        fit failed at an iteration are ignored for that iteration.
     require_aligned : bool, default False
         If True, raise unless every numerator array has the same length as the
         denominator.  Use for within-subject summaries, where the per-iteration
@@ -676,14 +519,14 @@ def bootstrap_summary_ratio_ci(numerator_samples_list, denominator_samples, alph
         ratio_rows.append(num[:n] / den[:n])
     n = min(len(r) for r in ratio_rows)
     stack = np.vstack([r[:n] for r in ratio_rows])  # (n_groups, n_iter)
-    summary_per_iter = reduce(stack, axis=0)         # (n_iter,)
+    summary_per_iter = np.nanmedian(stack, axis=0)   # (n_iter,)
     summary_per_iter = summary_per_iter[np.isfinite(summary_per_iter)]
     if summary_per_iter.size == 0:
         raise ValueError("No finite summary ratios across iterations.")
     return (
         float(np.median(summary_per_iter)),
-        float(np.percentile(summary_per_iter, 100 * alpha / 2)),
-        float(np.percentile(summary_per_iter, 100 * (1 - alpha / 2))),
+        float(np.percentile(summary_per_iter, 100 * ALPHA / 2)),
+        float(np.percentile(summary_per_iter, 100 * (1 - ALPHA / 2))),
     )
 
 

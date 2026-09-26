@@ -13,7 +13,7 @@ The absorbing first-passage solve and the edge-state transition matrix are reuse
 :mod:`manhattan_maze.graph`; this module adds the forward-bias convenience layer, the
 expected corridor-error computation, and the effective-forward-bias inversion.
 
-See ``docs/notation_guide.md`` for the model's symbols and units.
+See ``docs/notation_guide.md`` (methods + reference values) and ``sec:walker``.
 """
 import numpy as np
 from scipy.optimize import brentq
@@ -31,6 +31,9 @@ __all__ = [
     "forward_bias_mle",
     "reversal_forward_bias",
     "walker_metrics",
+    "walker_error_rate",
+    "BETA_CHANCE",
+    "BETA_OPTIMAL",
 ]
 
 
@@ -69,6 +72,40 @@ def _active_subgraph(adj):
     return sub_adj, active
 
 
+def _component_subgraph(adj, start):
+    """
+    Restrict an adjacency matrix to the connected component containing ``start``.
+
+    Stronger than :func:`_active_subgraph`, which only drops *isolated* nodes. That is
+    enough for the corridor graph (an unused corridor has degree 0, so contributes no
+    edge states) but not for the tile graph, where an unused corridor is an 11-node chain
+    whose states survive, never reach the goal, and make ``(I - Q)`` singular -- which is
+    why ``walker_metrics(mask, unit="tile")`` used to raise ``LinAlgError``. A no-op on
+    every corridor graph here, so ``tab:walker`` is unaffected.
+
+    Parameters
+    ----------
+    adj : np.ndarray, shape (n, n)
+        Symmetric adjacency matrix. [corridor index 0-21] or [tile index 0-241].
+    start : int
+        Full-graph index of the node whose component is kept. [node index]
+
+    Returns
+    -------
+    sub_adj : np.ndarray, shape (m, m)
+        Adjacency matrix over the ``m`` nodes reachable from ``start``.
+    keep : np.ndarray, shape (m,)
+        Original node indices retained, ascending (same contract as ``active`` from
+        :func:`_active_subgraph`, so :func:`_subgraph_index` maps into it).
+    """
+    from scipy.sparse.csgraph import connected_components
+
+    adj = np.asarray(adj)
+    _, labels = connected_components(adj, directed=False)
+    keep = np.flatnonzero(labels == labels[start])
+    return adj[np.ix_(keep, keep)], keep
+
+
 def _subgraph_index(active, node_id):
     """
     Map a full-graph node index into the active-subgraph index.
@@ -97,6 +134,15 @@ def _subgraph_index(active, node_id):
             f"node {node_id} is isolated in this mask graph (not in the connected subgraph)"
         )
     return int(hits[0])
+
+
+#: Forward bias of the memoryless walk -- the chance level every error panel is read
+#: against.  Also the lower endpoint of the :func:`effective_forward_bias` search.
+BETA_CHANCE = 0.5
+
+#: Forward bias of the non-backtracking walk -- the optimal-walker floor and the upper
+#: endpoint of the :func:`effective_forward_bias` search.
+BETA_OPTIMAL = 1.0
 
 
 def _check_beta(beta):
@@ -151,14 +197,6 @@ def completion_time(adj, start, goal, beta=0.5):
     ------
     ValueError
         If ``beta`` is outside ``(0, 1]``, or ``start``/``goal`` is isolated in the mask.
-
-    Notes
-    -----
-    This is :math:`\\bar{\\tau}(\\beta)` in ``sec:walker``. At ``beta = 1/2`` it equals the
-    memoryless hitting time (``zero_order_average_steps``); at ``beta = 1`` the walker
-    follows the shortest path on an acyclic graph. The convention (averaging the
-    first-passage time over the directed edges entering ``start``) is inherited from
-    :func:`first_order_average_steps`, which returns ``steps[goal, start]``.
     """
     _check_beta(beta)
     sub_adj, active = _active_subgraph(adj)
@@ -205,16 +243,6 @@ def expected_corridor_errors(adj, dist_to_goal, start, goal, beta=0.5):
     ------
     ValueError
         If ``beta`` is outside ``(0, 1]``, or ``start``/``goal`` is isolated in the mask.
-
-    Notes
-    -----
-    This is :math:`\\mathcal{E}(\\beta)` in ``sec:walker``, monotone decreasing in ``beta``.
-    Because the maze corridor graph is bipartite, every step changes the
-    goal distance by exactly one, so it satisfies the identity
-    :math:`\\mathcal{E}(\\beta) = [\\bar{\\tau}(\\beta) - L]/2` with ``L`` the shortest-path
-    length in holes; that identity is used as a regression check, not for this computation.
-    The probability of a step depends on the incoming edge (the walker's memory), but
-    whether the step is an error depends only on the current and next node.
     """
     _check_beta(beta)
     sub_adj, active = _active_subgraph(adj)
@@ -250,7 +278,7 @@ def expected_corridor_errors(adj, dist_to_goal, start, goal, beta=0.5):
     return float(np.mean(per_start))
 
 
-def effective_forward_bias(observed_error, adj, dist_to_goal, start, goal, bounds=(0.5, 1.0)):
+def effective_forward_bias(observed_error, adj, dist_to_goal, start, goal):
     """
     Invert the corridor-error curve to estimate a walker's effective forward bias.
 
@@ -270,28 +298,27 @@ def effective_forward_bias(observed_error, adj, dist_to_goal, start, goal, bound
         Graph distance from every full-graph node to ``goal``. [step count]
     start, goal : int
         Start and goal node indices in the full graph. [node index]
-    bounds : tuple of float, optional
-        Search interval ``(beta_low, beta_high)`` for the bias, default ``(0.5, 1.0)``
-        (chance to optimal). Both endpoints must lie in ``(0, 1]``.
 
     Returns
     -------
     float
-        Effective forward bias :math:`\\hat{\\beta}` in ``bounds``.
+        Effective forward bias :math:`\\hat{\\beta}` in
+        ``[BETA_CHANCE, BETA_OPTIMAL]``.
 
     Raises
     ------
     ValueError
         If ``observed_error`` is not bracketed by ``expected_corridor_errors`` on
-        ``bounds`` (e.g. an animal below the optimal-walker error floor).
+        ``[BETA_CHANCE, BETA_OPTIMAL]`` (e.g. an animal below the optimal-walker
+        error floor).
 
     Notes
     -----
-    :math:`\\mathcal{E}` decreases monotonically in ``beta``, so a solution in ``bounds``
-    exists and is unique whenever ``observed_error`` lies between the endpoint values
-    ``E(beta_high) <= observed_error <= E(beta_low)``.
+    :math:`\\mathcal{E}` decreases monotonically in ``beta``, so a solution in the
+    interval exists and is unique whenever ``observed_error`` lies between the endpoint
+    values ``E(BETA_OPTIMAL) <= observed_error <= E(BETA_CHANCE)``.
     """
-    beta_low, beta_high = bounds
+    beta_low, beta_high = BETA_CHANCE, BETA_OPTIMAL
     _check_beta(beta_low)
     _check_beta(beta_high)
 
@@ -305,7 +332,8 @@ def effective_forward_bias(observed_error, adj, dist_to_goal, start, goal, bound
         return float(beta_high)
     if np.sign(res_low) == np.sign(res_high):
         raise ValueError(
-            f"observed_error={observed_error} is not bracketed by E(beta) on {bounds}: "
+            f"observed_error={observed_error} is not bracketed by E(beta) on "
+            f"({beta_low}, {beta_high}): "
             f"E({beta_low})={res_low + observed_error:.4f}, "
             f"E({beta_high})={res_high + observed_error:.4f}"
         )
@@ -348,7 +376,7 @@ def walker_metrics(mask, beta=0.5, unit="corridor"):
     -----
     Reference values (Home to Out): P10 (Mask A) — ``beta=1/2``: 81 steps / 36 errors,
     ``beta=1``: 9 steps / 0 errors; Mask D — ``beta=1/2``: 166.75 / 80.875,
-    ``beta=1``: 92.587 / 43.793.
+    ``beta=1``: 92.587 / 43.793. See :func:`walker_error_rate` for the per-step rate.
     """
     if unit == "corridor":
         adj = mask.corridors_adj_mat
@@ -362,10 +390,51 @@ def walker_metrics(mask, beta=0.5, unit="corridor"):
         raise ValueError(f"unit must be 'corridor' or 'tile', got {unit!r}")
 
     dist_to_goal = dist_mat[goal, :]  # floyd_warshall: row `goal` = distance to `goal`
+    # Required for unit="tile", a no-op for "corridor" -- see _component_subgraph.
+    sub_adj, keep = _component_subgraph(adj, start)
+    start, goal = _subgraph_index(keep, start), _subgraph_index(keep, goal)
     return {
-        "completion_time": completion_time(adj, start, goal, beta=beta),
-        "expected_errors": expected_corridor_errors(adj, dist_to_goal, start, goal, beta=beta),
+        "completion_time": completion_time(sub_adj, start, goal, beta=beta),
+        "expected_errors": expected_corridor_errors(sub_adj, dist_to_goal[keep], start,
+                                                    goal, beta=beta),
     }
+
+
+def walker_error_rate(mask, beta=BETA_CHANCE, unit="corridor"):
+    """
+    Per-step graph error rate of a forward-biased walker: the panel's chance level.
+
+    The null the error-rate panels are read against:
+    :math:`\\rho(\\beta) = \\mathcal{E}(\\beta)/\\bar{\\tau}(\\beta)`, which on a bipartite
+    graph equals :math:`\\tfrac{1}{2}(1 - L/\\bar{\\tau}(\\beta))` (``sec:walker``). Same
+    per-step definition the data use (:func:`analysis.calculate_seq_error_rate`).
+
+    Parameters
+    ----------
+    mask : Mask
+        Mask-like object; see :func:`walker_metrics` for the attributes read.
+    beta : float, optional
+        Forward bias in ``(0, 1]``. Default :data:`BETA_CHANCE`, the memoryless walk
+        that defines chance.  Every figure call uses that default; the argument is kept
+        because :data:`BETA_OPTIMAL` gives the non-backtracking error floor quoted in
+        ``sec:walker``, which is the comparison the panels are interpreted against.
+    unit : {"corridor", "tile"}, optional
+        Graph on which to compute the walk. Default ``"corridor"``.
+
+    Returns
+    -------
+    float
+        Error rate in ``[0, 0.5]``, dimensionless.
+
+    Notes
+    -----
+    Reference values at ``beta=1/2``, reproducing ``tab:walker`` and ``main.tex``:
+    corridor -- A/B/C 0.4444 (isomorphic P10 graphs, so identical), D 0.4850, E/F 0.3333;
+    tile -- A 0.4960, B 0.4961, C 0.4957, D 0.4975. Turn error rate is not a graph walk:
+    its chance level is exactly 0.5 for every mask.
+    """
+    metrics = walker_metrics(mask, beta=beta, unit=unit)
+    return metrics["expected_errors"] / metrics["completion_time"]
 
 
 def reversal_forward_bias(node_seq, degrees):
@@ -479,16 +548,6 @@ def forward_bias_mle(is_reversal, scored_degrees):
         :math:`\\hat{\\beta}` in [0, 1]; NaN if no decision was supplied. Returns exactly
         1.0 when no reversal occurred and 0.0 when every decision was a reversal (both are
         the likelihood's boundary solutions, where the root-find would not bracket).
-
-    Notes
-    -----
-    The estimate is *self-normalising*: the sum runs over exactly the decisions supplied, so
-    fitting fewer decisions widens the sampling distribution without shifting it. A window
-    truncated at the end of a sequence therefore needs no divisor correction, unlike the
-    fixed-divisor mean that :func:`~manhattan_maze.utils.moving_average` has to renormalise
-    at its edges. On a graph whose scored nodes all have degree 2 (e.g. the P10 corridor
-    path of Mask A) this reduces to the exactly unbiased :math:`\\hat{\\beta} = 1 - R/N` at
-    any :math:`N`, and the boundary returns are the true MLE rather than a clipped value.
     """
     is_reversal = np.asarray(is_reversal, dtype=bool)
     scored_degrees = np.asarray(scored_degrees, dtype=float)

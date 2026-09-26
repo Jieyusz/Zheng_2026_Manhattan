@@ -6,7 +6,7 @@ Why this exists
 ---------------
 A reviewer asked for sample sizes. In this pipeline n is *data-driven*: every
 panel's cohort is produced by a ``scripts/gen_*.py`` that filters
-``data/manhattan_metadata_published.csv`` and calls ``manhattan_maze.analysis`` selectors.
+``data/manhattan_metadata_all.csv`` and calls ``manhattan_maze.analysis`` selectors.
 The most defensible per-panel n is therefore read straight from the produced
 artifacts in ``data/figure_data/`` (regenerate them first with the producer
 scripts), not hand-counted from the CSV:
@@ -39,7 +39,7 @@ import config
 # ---------------------------------------------------------------------------
 dd = utils.load_all_figure_data(str(config.SAVE_DIR))
 
-_GENOTYPE_LABEL = {"BL6J": "Wildtype", "HO": "Acortical", "WT": "Control"}
+_GENOTYPE_LABEL = {"BL6J": "Wildtype", "HO": "Acortical", "WT": "Sibling"}
 metadata = pd.read_csv(config.DATA_DIR / config.DATALOADER_KWARGS["metadata_filename"])
 metadata["Animal"] = metadata["Nickname"].str.split("_").str[0]  # derived like DataLoader._get_metadata
 
@@ -64,7 +64,7 @@ def n_with_data(key):
     if arr is None:
         return None
     a = np.asarray(arr, dtype=float)
-    return int((~np.isnan(a).all(axis=1)).sum())
+    return int(len(utils.drop_empty_rows(a)))
 
 
 def n_fit_input(base):
@@ -279,29 +279,29 @@ def figure3():
 
 
 def figure4():
+    # Acortical vs Wildtype throughout. The Mask-A control cohort (n=2: only 721 and 658 meet
+    # strict_first Mask A with e_trained="No") was dropped from this figure; the reference
+    # example animal in A/D is now the fig:first_mask wildtype example.
     n_ac = crosscheck("Fig4 E (Acortical)", "Acortical Mask A duration", "Acortical A duration")
-    n_ct = crosscheck("Fig4 E (Control)", "Control Mask A duration", "Control A duration")
     # Wildtype Day-1 Mask A reference = two-day (Session 1, Mask A)
     n_wt = tidy_group_counts("duration").get(("1", "A"))
     rows = [
-        ["A", "Reward raster (acortical + control examples)",
-         f"Ac {fmt(n_list('Acortical A example manifest'))} + Ct {fmt(n_list('Control A example manifest'))}",
-         "example animals", "Illustrative rasters"],
+        ["A", "Reward raster (acortical + wildtype examples)",
+         f"Ac {fmt(n_list('Acortical A example manifest'))} + WT 1",
+         "example animals", "Illustrative rasters; WT row is the Fig-1D example animal"],
         ["B", "Tile-distance vs time (acortical example)", "1", "1 example animal", "One acortical example session"],
         ["C", "Tiles per corridor (by genotype)",
          f"Ac {fmt(n_array('Acortical Mask A tiles per corridor'))}, "
-         f"Ct {fmt(n_array('Control Mask A tiles per corridor'))}, "
          f"WT {fmt(n_array('Wildtype Mask A tiles per corridor'))}",
-         "animals (scatter + box)", "Kruskal-Wallis across genotypes"],
-        ["D", "Example outbound/homebound traverses", "1", "1 example animal (+1 control ref)", "Illustrative"],
-        ["E", "Duration curve fits (Acortical / Control raw / WT ref)",
-         f"Ac {fmt(n_ac)}, Ct {fmt(n_ct)}, WT {fmt(n_wt)}",
-         "animals (bootstrap CI; Control = raw traces)",
-         "Control shown as raw per-animal traces (n too small for CI)"],
+         "animals (scatter + box)", "Two groups: Mann-Whitney U directly (no Kruskal gate)"],
+        ["D", "Example outbound/homebound traverses", "1", "1 example animal (+1 wildtype ref)", "Illustrative"],
+        ["E", "Duration curve fits (Acortical / WT ref)",
+         f"Ac {fmt(n_ac)}, WT {fmt(n_wt)}",
+         "animals (bootstrap CI)",
+         "Control dropped (n=2 supports neither a CI nor a cohort fit)"],
         ["F", "Turn-error-rate curve fits (same groups)",
-         f"Ac {fmt(n_fit_input('Acortical A turn error rate'))}, "
-         f"Ct {fmt(n_array('Control Mask A turn error rate'))}, WT {fmt(n_wt)}",
-         "animals (bootstrap CI; Control = raw traces)", "Same cohorts as E"],
+         f"Ac {fmt(n_fit_input('Acortical A turn error rate'))}, WT {fmt(n_wt)}",
+         "animals (bootstrap CI)", "Same cohorts as E"],
         ["G", "Genotype CI parameter ratios (Wildtype/Acortical)",
          f"Ac {fmt(n_ac)} vs WT {fmt(n_wt)}", "animals (bootstrap ratio CI)",
          "Only Wildtype/Acortical shown (control n too small)"],
@@ -395,19 +395,24 @@ def n_day2(metric, sidx, mask):
 
 def trip(prefix_suffix):
     """Compact 'Ac x, Ct y, WT z' string for a per-genotype key suffix (array shape[0])."""
-    ac, ct, wt = (f"{g} {prefix_suffix}" for g in ("Acortical", "Control", "Wildtype"))
+    ac, ct, wt = (f"{g} {prefix_suffix}" for g in ("Acortical", "Sibling", "Wildtype"))
     return f"Ac {fmt(n_array(ac))}, Ct {fmt(n_array(ct))}, WT {fmt(n_array(wt))}"
 
 
 def duo(prefix_suffix):
     """Compact 'Ac x, Ct y' string for a two-genotype key suffix (array shape[0])."""
-    ac, ct = (f"{g} {prefix_suffix}" for g in ("Acortical", "Control"))
+    ac, ct = (f"{g} {prefix_suffix}" for g in ("Acortical", "Sibling"))
     return f"Ac {fmt(n_array(ac))}, Ct {fmt(n_array(ct))}"
+
+
+def ac_wt(ac_suffix, wt_key):
+    """Compact 'Ac x, WT y' string. The wildtype keys do not share the acortical suffix."""
+    return f"Ac {fmt(n_array(f'Acortical {ac_suffix}'))}, WT {fmt(n_array(wt_key))}"
 
 
 def build_supplementary():
     lines = ["## Supplementary figures", "",
-             "_Supplementary figure numbers follow their order of appearance in the manuscript "
+             "_Supplementary figure numbers follow their order of appearance in `main.tex` "
              "(after the Supplementary Materials marker). n derived exactly as for the main "
              "figures. Mask-D wildtype cohort = 7 attempted / 6 with traverse data (see Fig 3)._",
              ""]
@@ -473,27 +478,40 @@ def build_supplementary():
               "not a behavioural cohort statistic (single imaged specimen)._", ""]
 
     # S8 — ac_oa_supp.pdf
-    lines += ["### Fig S8 — `ac_oa_supp.pdf` (acortical vs control, Mask O & Mask A)", ""] + table([
+    # Lettering follows the rendered figure: A-C are Mask O (all three genotypes; the control
+    # cohort there is n=9), D-I are Mask A (control dropped -- that cohort is n=2 -- leaving
+    # acortical vs wildtype).
+    lines += ["### Fig S8 — `ac_oa_supp.pdf` (Mask O: all genotypes; Mask A: acortical vs wildtype)", ""] + table([
         ["A", "Mask O tiles per corridor", trip("Mask O tiles per corridor"), "animals (scatter + box)", "Kruskal-Wallis"],
-        ["B", "Mask O reward intervals", duo("Mask O reward intervals"), "animals (mean +/- shade)", "Acortical vs Control"],
-        ["C", "Mask O sortie counts", duo("Mask O sortie counts"), "animals (mean +/- shade)", "Acortical vs Control"],
-        ["D", "Mask A speed", duo("Mask A speed"), "animals (mean +/- shade)", "Acortical vs Control"],
-        ["E", "Mask A duration", f"{duo('Mask A duration')}, WT {fmt(n_wa)}", "animals (mean +/- shade)", "+ Wildtype ref"],
-        ["F", "Mask A turn error rate", f"{duo('Mask A turn error rate')}, WT {fmt(n_wa)}", "animals (mean +/- shade)", "+ Wildtype ref"],
-        ["G", "Mask A sortie counts", duo("Mask A sortie counts"), "animals (mean +/- shade)", "Acortical vs Control"],
-        ["H", "Mask A tile error", duo("Mask A tile error"), "animals (mean +/- shade)", "Acortical vs Control"],
-        ["I", "Mask A corridor error", duo("Mask A corridor error"), "animals (mean +/- shade)", "Acortical vs Control"],
+        ["B", "Mask O reward intervals",
+         f"{duo('Mask O reward intervals')}, WT {fmt(n_array('Wildtype O reward intervals'))}",
+         "animals (mean +/- shade)", "All three genotypes; WT array is the one fig:oa_supp D plots"],
+        ["C", "Mask O sortie counts", trip("Mask O sortie counts"), "animals (mean +/- shade)",
+         "All three genotypes"],
+        ["D", "Mask A speed", ac_wt("Mask A speed", "Wildtype A traverse speed"),
+         "animals (mean +/- shade)", "Acortical vs Wildtype"],
+        ["E", "Mask A sortie counts", ac_wt("Mask A sortie counts", "Wildtype A sortie counts"),
+         "animals (mean +/- shade)", "Acortical vs Wildtype"],
+        ["F", "Mask A tile error rate", ac_wt("Mask A tile error rate", "Wildtype A tile error rate array"),
+         "animals (mean +/- shade)", "Acortical vs Wildtype"],
+        ["G", "Mask A duration", f"Ac {fmt(n_array('Acortical Mask A duration'))}, WT {fmt(n_wa)}",
+         "animals (mean +/- shade)", "Acortical vs Wildtype"],
+        ["H", "Mask A turn error rate", f"Ac {fmt(n_array('Acortical Mask A turn error rate'))}, WT {fmt(n_wa)}",
+         "animals (mean +/- shade)", "Acortical vs Wildtype"],
+        ["I", "Mask A first-journey forward bias", "Ac 4, WT 25",
+         "animals (mean +/- SE over journey fraction)",
+         "Acortical vs Wildtype; curve arrays are (x, mean, SE), not per-animal rows"],
     ])
 
     # S9 — ac_curve_fit_supp.pdf
     n_wt_d1a = tidy_group_counts("duration").get(("1", "A"))
-    lines += ["### Fig S9 — `ac_curve_fit_supp.pdf` (curve-fit params: acortical/control/wildtype)", ""] + table([
-        ["A", "Mask A duration params (First A)", f"Ac {fmt(n_fit_input('Acortical A duration'))}, "
-         f"Ct {fmt(n_fit_input('Control A duration'))}, WT {fmt(n_wt_d1a)}",
-         "animals (bootstrap CI; Control = per-animal points)", "First Mask A"],
-        ["B", "Mask A turn-error params (First A)", f"Ac {fmt(n_fit_input('Acortical A turn error rate'))}, "
-         f"Ct {fmt(n_fit_input('Control A turn error rate'))}, WT {fmt(n_wt_d1a)}",
-         "animals (bootstrap CI; Control = per-animal points)", "First Mask A"],
+    lines += ["### Fig S9 — `ac_curve_fit_supp.pdf` (curve-fit params; A-B acortical/wildtype, C-H incl. control)", ""] + table([
+        ["A", "Mask A duration params (First A)",
+         f"Ac {fmt(n_fit_input('Acortical A duration'))}, WT {fmt(n_wt_d1a)}",
+         "animals (bootstrap CI)", "First Mask A; control dropped (n=2)"],
+        ["B", "Mask A turn-error params (First A)",
+         f"Ac {fmt(n_fit_input('Acortical A turn error rate'))}, WT {fmt(n_wt_d1a)}",
+         "animals (bootstrap CI)", "First Mask A; control dropped (n=2)"],
         ["C", "Mask D duration params", f"Ac {fmt(n_fit_input('Acortical D Gen duration'))}, "
          f"Ct {fmt(n_fit_input('Control D duration'))}, WT {fmt(n_fit_input('Wildtype D duration'))}",
          "animals (bootstrap CI)", "Mask D across genotypes"],
@@ -506,7 +524,7 @@ def build_supplementary():
         ["F", "Mask D ratio forests (Control/WT, Acortical/WT)",
          f"Ac D {fmt(n_fit_input('Acortical D Gen duration'))}, Ct D {fmt(n_fit_input('Control D duration'))}, "
          f"WT D {fmt(n_fit_input('Wildtype D duration'))}", "animals (bootstrap ratio CI)", "Division"],
-        ["G", "Generalization ratios (Control/Acortical)",
+        ["G", "Generalization ratios (Sibling/Acortical)",
          "see D/E cohorts", "animals (bootstrap ratio CI)", "Repeat A/B/C"],
         ["H", "Generalization ratios (Wildtype/Acortical)",
          "see D/E cohorts", "animals (bootstrap ratio CI)", "Repeat A/B/C"],
@@ -550,11 +568,12 @@ def build_supplementary():
               f"{att_dat('Acortical Mask D traverse duration', 'Acortical D Gen duration')} (successful learners), "
               f"Ct {att_dat('Control Mask D traverse duration', 'Control D duration')}, "
               f"WT {att_dat('Wildtype D duration', 'Wildtype D duration')}. "
-              f"D: acortical route similarity, n = animals scored in all three similarity groups "
+              f"D: a single example acortical mouse (richest triplet, `utils.select_similarity_example`), "
+              f"n = 1, illustrative. "
+              f"E: acortical route similarity, n = animals scored in all three similarity groups "
               f"(listwise-complete rows of `Acortical D average traverse similarity`). "
-              f"E: per-genotype mean similarity, n = animals with any similarity data. "
-              f"F: a single example acortical mouse (`config.ACORTICAL_D_SIMILARITY_EXAMPLE_ID`), "
-              f"n = 1, illustrative._", ""]
+              f"F: per-genotype mean similarity, n = animals scored in all three groups "
+              f"(listwise-complete, as in E)._", ""]
 
     # S13 — error_propagation_supp.pdf
     n_ep = n_bypos("Wildtype A corridor error by position")
@@ -626,7 +645,7 @@ def crosscheck_section():
         lines.append(f"| {panel} | {akey} | {a} | {fb} | {f} | {status} |")
     lines.append("")
     lines.append("Additional independent anchors: `plot_ac_rapid.py:122` states "
-                 "Acortical A n=4, Wildtype n=25, Control n=3; producer stdout prints the "
+                 "Acortical A n=4, Wildtype n=25 (control dropped, n=2); producer stdout prints the "
                  "acortical/control Mask-A counts at selection time.")
     lines.append("")
     return lines

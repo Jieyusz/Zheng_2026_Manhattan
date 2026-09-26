@@ -6,9 +6,10 @@ floor-holes are open (i.e., which stairways connect the two floors).  All graph-
 quantities (tile adjacency, corridor adjacency, Floyd–Warshall distances, shortest paths) are
 computed at construction time and stored as attributes.
 
-``MaskDSpecial`` is a ``Mask`` subclass used for Mask D sessions.  Mask D has a biclique
-bottleneck topology in which three transitions are topologically mandatory on the shortest
-path; this requires a correction of 3 in the adjusted Jaccard similarity (R15 / C10).
+Mask D has a biclique bottleneck topology in which three transitions are topologically
+mandatory on the shortest path; this requires a correction of 3 in the adjusted Jaccard
+similarity.  The correction is keyed by mask name in
+``N_GUARANTEED_TRANSITIONS_FOR_ADJUSTED_JACCARD``.
 """
 
 import numpy as np
@@ -17,6 +18,15 @@ from matplotlib.collections import LineCollection
 from copy import deepcopy
 
 from manhattan_maze import utils, plot_utils
+from manhattan_maze.plot_constants import LW_EMPHASIS, LW_HAIRLINE, Z_DATA
+
+
+#: Transitions every shortest path is topologically forced to make, keyed by ``Mask.name``.
+#: Subtracted from both the numerator and the denominator of the Jaccard similarity so that
+#: forced overlap is not scored as retracing (see ``similarity.transition_vec_similarity``).
+#: Mask D's biclique bottleneck forces 3; every other mask forces none, which leaves standard
+#: Jaccard.  A name absent from this mapping means no correction.
+N_GUARANTEED_TRANSITIONS_FOR_ADJUSTED_JACCARD = {"D": 3, "D_flipped": 3}
 
 
 class Mask:
@@ -47,8 +57,9 @@ class Mask:
     ----------
     n_guaranteed_transitions_for_adjusted_jaccard : int
         Number of topologically mandatory transitions subtracted from both numerator and
-        denominator of the Jaccard similarity (R15 / C10).  ``0`` for all non-D masks
-        (standard Jaccard).  Overridden to ``3`` in ``MaskDSpecial``.
+        denominator of the Jaccard similarity.  Derived from ``name`` via
+        ``N_GUARANTEED_TRANSITIONS_FOR_ADJUSTED_JACCARD``: ``3`` for Mask D, ``0`` for all
+        other masks (standard Jaccard).
     home_tile : int
         Tile index of the home port [0–241 for size=11].
     out_tile : int
@@ -77,7 +88,29 @@ class Mask:
     Tile index convention: ``tile = x + y * size + z * size**2``.
     """
 
-    n_guaranteed_transitions_for_adjusted_jaccard = 0
+    @property
+    def n_guaranteed_transitions_for_adjusted_jaccard(self):
+        """
+        Adjusted-Jaccard correction for this mask: 3 for Mask D, 0 for every other mask.
+
+        Returns
+        -------
+        int
+            Transitions subtracted from both the intersection and the union in
+            ``similarity.transition_vec_similarity``.
+
+        Notes
+        -----
+        Deliberately a property rather than state set in ``__init__``: unpickling restores
+        ``__dict__`` without calling ``__init__``, so an instance attribute would be missing
+        on every ``Mask`` read back from ``data/figure_data/masks.pkl``.  Resolving from
+        ``self.name`` keeps the correction correct for unpickled masks.
+
+        ``remove_outskirts`` renames the reduced mask to ``'<name>_reduced'``, which is absent
+        from the mapping and so carries no correction — the reduced graph no longer has the
+        biclique bottleneck that makes the 3 transitions mandatory.
+        """
+        return N_GUARANTEED_TRANSITIONS_FOR_ADJUSTED_JACCARD.get(self.name, 0)
 
     def __init__(self, holes_coords, size, name, home_coordinates, out_coordinates):
         self.name = name
@@ -182,26 +215,14 @@ class Mask:
         correct_turns_seq = utils.get_allocentric_turns(xy_seq, self.get_holes())
         return {hole: direction for hole, direction in correct_turns_seq}
 
-    def correct_approach_map(self, homebound=False, home=None, goal=None):
+    def correct_approach_map(self, homebound=False):
         """
         Ground-truth approach and exit direction at each shortest-path turn-hole.
-
-        Like :meth:`get_correct_turns`, but each hole maps to the ``(approach,
-        exit)`` heading pair the shortest path takes through it, where
-        ``approach`` is the heading into the hole and ``exit`` the correct
-        outgoing heading. The keys and exit directions match
-        :meth:`get_correct_turns` exactly; the extra ``approach`` entry is what
-        the approach-conditioned turn-error metric keys on (a crossing is only
-        scored when the mouse enters on the same corridor axis).
-
         Parameters
         ----------
         homebound : bool, optional
             If True, compute the homebound (out -> home) map; if False (default),
             the outbound (home -> out) map.
-        home, goal : tuple of (x, y), optional
-            Override the home/out positions. Default to ``self.home_pos`` /
-            ``self.out_pos``.
 
         Returns
         -------
@@ -209,11 +230,7 @@ class Mask:
             Mapping ``{(x, y): (approach, exit)}``; each heading is one of
             ``'N'``/``'S'``/``'E'``/``'W'``.
         """
-        if home is None:
-            home = self.home_pos
-        if goal is None:
-            goal = self.out_pos
-        xy_seq = [home] + self.get_holes() + [goal]
+        xy_seq = [self.home_pos] + self.get_holes() + [self.out_pos]
         if homebound:
             xy_seq.reverse()
         seq = utils.allocentric_turns_with_approach(xy_seq, self.get_holes())
@@ -253,7 +270,7 @@ class Mask:
         new_holes = old_mask.holes_coords - 1
         return Mask(new_holes, new_size, f"{old_mask.name}_reduced", new_home_coords, new_out_coords)
 
-    def plot(self, ax=None, origin=None, linewidth=0.5, color="grey", **kwargs):
+    def plot(self, ax=None, origin=None, linewidth=LW_HAIRLINE, color="grey", **kwargs):
         """
         Draw the maze grid and open holes on a matplotlib axis.
 
@@ -315,9 +332,8 @@ class Mask:
                 radius=0.35, color=color, fill=False, linewidth=linewidth,
             ))
 
-    def plot_with_shortest_path(self, ax=None, zorder=5, path_linewidth=2, holes_list=None,
-                                home_xy=None, out_xy=None, maskd_bottleneck=False, plot_ho=False,
-                                title=None):
+    def plot_with_shortest_path(self, ax=None, path_linewidth=LW_EMPHASIS, holes_list=None,
+                                maskd_bottleneck=False, plot_ho=False, title=None):
         """
         Draw the maze with the shortest-path trajectory overlaid as a colour-coded line.
 
@@ -325,17 +341,11 @@ class Mask:
         ----------
         ax : matplotlib.axes.Axes, optional
             Axis to draw on.  A new figure is created if None.
-        zorder : int, optional
-            Drawing order for the path line.  Default 5.
         path_linewidth : float, optional
             Width of the path line.  Default 2.
         holes_list : list of [x, y], optional
             Explicit waypoint sequence.  If None, uses ``self.holes_list`` (or a Mask D
             hardcoded sequence when ``self.name == 'D'``).
-        home_xy : list of [x, y], optional
-            Starting point(s) prepended to the path.  Defaults to ``[[home_x - 1, home_y]]``.
-        out_xy : list of [x, y], optional
-            Ending point(s) appended to the path.  Defaults to ``[[out_x, out_y + 0.5]]``.
         maskd_bottleneck : bool, optional
             If True, draw horizontal and vertical red lines marking the Mask D bottleneck.
         title : str or None, optional
@@ -355,10 +365,10 @@ class Mask:
         """
         if ax is None:
             _, ax = plt.subplots(figsize=(3, 3))
-        if home_xy is None:
-            home_xy = [[self.home_pos[0] - 1, self.home_pos[1]]]
-        if out_xy is None:
-            out_xy = [[self.out_pos[0], self.out_pos[1] + 0.5]]
+        # The drawn path is extended one cell past each port so the line reaches the
+        # port markers rather than stopping at the first/last hole.
+        home_xy = [[self.home_pos[0] - 1, self.home_pos[1]]]
+        out_xy = [[self.out_pos[0], self.out_pos[1] + 0.5]]
         self.plot(ax)
         if title is None:
             title = f"Mask {self.name}"
@@ -383,7 +393,7 @@ class Mask:
 
         color_list = np.array(range(n_positions))
         norm = plt.Normalize(0, n_positions)
-        lc = LineCollection(segments, cmap="viridis", norm=norm, zorder=zorder)
+        lc = LineCollection(segments, cmap="viridis", norm=norm, zorder=Z_DATA)
         lc.set_capstyle("round")
         lc.set_array(color_list)
         lc.set_linewidth(path_linewidth)
@@ -391,12 +401,12 @@ class Mask:
         ax.set_aspect("equal", "box")
 
         if maskd_bottleneck:
-            ax.plot([0, self.size], [1, 1], color="red", linewidth=path_linewidth / 2)
-            ax.plot([0, self.size], [2, 2], color="red", linewidth=path_linewidth / 2)
+            ax.plot([0, self.size], [1, 1], color="red", linewidth=LW_HAIRLINE)
+            ax.plot([0, self.size], [2, 2], color="red", linewidth=LW_HAIRLINE)
             ax.plot([self.size // 2, self.size // 2], [0, self.size],
-                    color="red", linewidth=path_linewidth / 2)
+                    color="red", linewidth=LW_HAIRLINE)
             ax.plot([self.size // 2 + 1, self.size // 2 + 1], [0, self.size],
-                    color="red", linewidth=path_linewidth / 2)
+                    color="red", linewidth=LW_HAIRLINE)
 
         if plot_ho:
             ax.text(home_xy[0][0], home_xy[0][1], s="H",
@@ -499,27 +509,3 @@ class Mask:
             x, y = hole
             co_adj_mat[y, x + self.size] = co_adj_mat[x + self.size, y] = 1
         return co_adj_mat
-
-
-class MaskDSpecial(Mask):
-    """
-    Mask D variant with the adjusted Jaccard correction for 3 mandatory transitions.
-
-    Mask D has a biclique bottleneck topology: the single bottleneck corridor must be
-    traversed exactly 3 times on every shortest path from home to out.  These 3 transitions
-    are topologically mandatory, so the Jaccard similarity denominator and numerator are each
-    reduced by 3 (R15 / C10).
-
-    Attributes
-    ----------
-    n_guaranteed_transitions_for_adjusted_jaccard : int
-        Set to 3 for Mask D (overrides the base ``Mask`` default of 0).
-
-    Notes
-    -----
-    Used by ``DataLoader._load_mask`` for masks named ``'D'`` or ``'D_flipped'``.
-    Passed to ``utils.transition_vec_similarity`` via
-    ``mask.n_guaranteed_transitions_for_adjusted_jaccard``.
-    """
-
-    n_guaranteed_transitions_for_adjusted_jaccard = 3

@@ -10,29 +10,30 @@ import os
 import pickle
 
 __all__ = ['find_existing_file', '_live_mm_object_classes', 'save_modular_data',
-           'load_all_figure_data', 'save_curve_fit_input', 'select_by_prefix', 'CURVE_FIT_INPUT_SUFFIX',
-           'R8_PICKLE_ALLOWLIST']
+           'load_all_figure_data', 'save_curve_fit_input', 'select_by_prefix', 'pool_by_prefix',
+           'validate_figure_data_key', 'pool_arrays', 'CURVE_FIT_INPUT_SUFFIX', 'LIVE_OBJECT_PICKLE_ALLOWLIST']
 
-#: Figure-data keys allowed to embed live ``manhattan_maze`` objects, under R8's
+#: Figure-data keys allowed to embed live ``manhattan_maze`` objects, under the
 #: "fall back to .pkl only when unavoidable" clause.  Everything else that pickles a live
 #: object is a bug: it will fail to unpickle once the class moves.  Single source of truth
-#: for the :func:`save_modular_data` warning.
+#: for both the :func:`save_modular_data` warning and the directory-level invariant in
+#: ``tests/test_figure_cache_objects.py``, so the two cannot disagree.
 #:
-#: - ``"masks"``: ``Mask`` / ``MaskDSpecial`` are *called* as objects downstream
+#: - ``"masks"``: ``Mask`` objects are *called* as objects downstream
 #:   (``mask.plot``, ``mask.tiles_shortest_distances``, ``mask.holes_list``), including by
 #:   the array-based renderers, which take a ``Mask`` argument.  Their geometry is
 #:   reconstructible from ``data/masks/holes_*.npy`` but nothing consumes a spec form.
-R8_PICKLE_ALLOWLIST = frozenset({"masks"})
+LIVE_OBJECT_PICKLE_ALLOWLIST = frozenset({"masks"})
 
 
-def select_by_prefix(data_dict, prefixes, suffix, sep=" "):
+def select_by_prefix(data_dict, prefixes, suffix):
     """
     Select a subset of a figure-data dict keyed by a shared ``"<prefix> <suffix>"`` scheme.
 
-    Builds ``{prefix: data_dict[f"{prefix}{sep}{suffix}"]}`` for each prefix — e.g. to
+    Builds ``{prefix: data_dict[f"{prefix} {suffix}"]}`` for each prefix — e.g. to
     gather the per-genotype arrays that the comparison plots consume::
 
-        select_by_prefix(figure_data_dict, ["Acortical", "Control", "Wildtype"],
+        select_by_prefix(figure_data_dict, ["Acortical", "Sibling", "Wildtype"],
                          "Mask D goal transition array")
 
     Parameters
@@ -43,26 +44,103 @@ def select_by_prefix(data_dict, prefixes, suffix, sep=" "):
         Label prefixes (e.g. genotypes); become the keys of the returned dict, in order.
     suffix : str
         Shared key suffix following each prefix.
-    sep : str, default " "
-        Separator between prefix and suffix.
 
     Returns
     -------
     dict
-        ``{prefix: data_dict[f"{prefix}{sep}{suffix}"]}`` preserving ``prefixes`` order.
+        ``{prefix: data_dict[f"{prefix} {suffix}"]}`` preserving ``prefixes`` order.
     """
-    return {prefix: data_dict[f"{prefix}{sep}{suffix}"] for prefix in prefixes}
+    return {prefix: data_dict[f"{prefix} {suffix}"] for prefix in prefixes}
 
-# Suffix marking a saved curve-fit input payload. The centralised fitting step
-# (scripts/gen_curve_fits.py) discovers every "<base> fit input" file, refits it,
-# and writes the corresponding "<base> fit results". Keeping the convention in
-# one place lets the producer scripts and the central fitter agree without a
-# hand-maintained registry.
+def pool_by_prefix(data_dict, prefixes, suffix):
+    """
+    Concatenate several ``"<prefix> <suffix>"`` arrays into one pooled cohort array.
+
+    The companion to :func:`select_by_prefix` for panels that treat two cohorts as a single
+    group -- e.g. pooling the Control (Cre-) and Wildtype (C57BL/6J) arms into the merged
+    "Control" reference::
+
+        pooled, sources = pool_by_prefix(figure_data_dict, ["Sibling", "Wildtype"],
+                                         "Mask A tiles per corridor")
+
+    Parameters
+    ----------
+    data_dict : dict
+        Figure-data dict (e.g. from :func:`load_all_figure_data`).
+    prefixes : iterable of str
+        Label prefixes to pool, in concatenation order.
+    suffix : str
+        Shared key suffix following each prefix.
+
+    Returns
+    -------
+    pooled : np.ndarray
+        ``np.concatenate`` of the selected arrays along axis 0.
+    sources : np.ndarray of str
+        One entry per pooled row giving the prefix it came from.
+
+    Raises
+    ------
+    ValueError
+        If the arrays cannot be concatenated (e.g. 2-D arrays whose trailing dimensions
+        differ -- truncate them to a common width before pooling).
+    """
+    return pool_arrays([data_dict[f"{prefix} {suffix}"] for prefix in prefixes], prefixes)
+
+
+def pool_arrays(parts, labels):
+    """
+    Concatenate per-cohort arrays into one pooled array plus a per-row source label.
+
+    The key-free form of :func:`pool_by_prefix`, for the many panels whose cohort arrays do
+    NOT share a ``"<prefix> <suffix>"`` naming scheme -- the wildtype keys in particular use
+    legacy names (``"Wildtype A traverse duration"``) and usually need slicing to a common
+    width before they can be pooled with the acortical/control arrays.
+
+    Parameters
+    ----------
+    parts : sequence of array-like
+        Per-cohort arrays, stacked along axis 0 in the given order. Works for 1-D
+        per-animal scalars and 2-D ``(n_animals, n_traverses)`` arrays alike, but every
+        part must already share the trailing dimensions.
+    labels : sequence of str
+        One source label per part, same order.
+
+    Returns
+    -------
+    pooled : np.ndarray
+        ``np.concatenate(parts, axis=0)``.
+    sources : np.ndarray of str
+        One entry per pooled row naming the part it came from.
+
+    Raises
+    ------
+    ValueError
+        If ``parts`` and ``labels`` differ in length, or the trailing dimensions disagree
+        (e.g. a 50-traverse wildtype array against a 20-traverse control array -- slice the
+        wider one first).
+    """
+    parts = [np.asarray(part) for part in parts]
+    labels = list(labels)
+    if len(parts) != len(labels):
+        raise ValueError(f"got {len(parts)} arrays for {len(labels)} labels")
+    trailing = {part.shape[1:] for part in parts}
+    if len(trailing) > 1:
+        raise ValueError(
+            f"cannot pool {labels}: trailing shapes differ "
+            f"({[part.shape for part in parts]}); truncate to a common width first")
+    pooled = np.concatenate(parts, axis=0)
+    sources = np.concatenate([np.full(len(part), label, dtype=object)
+                              for part, label in zip(parts, labels)])
+    return pooled, sources
+
 CURVE_FIT_INPUT_SUFFIX = " fit input"
 
 def find_existing_file(filename):
     """
     Verify that a glob pattern matches an existing file and return its path.
+
+    Not called by the figure pipeline; used by ``notebooks/2510_whiteboard.ipynb``.
 
     Parameters
     ----------
@@ -93,7 +171,7 @@ def _live_mm_object_classes(obj, _depth=0):
 
     Detects package objects (e.g. ``Session`` / ``Bout`` / ``Mask``) embedded in
     a figure-cache payload so :func:`save_modular_data` can warn when it must fall
-    back to pickle (R8).  Detection is by the ``type(obj).__module__`` string so
+    back to pickle.  Detection is by the ``type(obj).__module__`` string so
     that ``utils`` keeps no internal manhattan_maze imports.  Recurses into lists,
     tuples, sets, and dicts up to a bounded depth, and into the ``__dict__`` of any
     package object found, so the report names every class the pickle would reference --
@@ -139,6 +217,74 @@ def _live_mm_object_classes(obj, _depth=0):
     return found
 
 
+def validate_figure_data_key(key):
+    """
+    Reject figure-data keys that do not round-trip safely as filenames.
+
+    A figure-data key IS its filename (``save_modular_data`` writes
+    ``f"{output_dir}/{key}.{ext}"``), and :func:`load_all_figure_data` keys the returned
+    dict on the file stem. Keys are therefore readable phrases -- ``"Acortical Mask A tiles
+    per corridor"`` -- and interior spaces are a deliberate feature, not a defect: they let
+    ``ls`` read as documentation and let :func:`select_by_prefix` compose a key as
+    ``prefix + " " + suffix``. This guard keeps the spaces and forbids only what is
+    genuinely unsafe:
+
+    * **Path separators.** A ``"/"`` makes the write target a subdirectory that does not
+      exist, so the save either crashes or lands somewhere unintended. This is why the
+      pooled control group is keyed ``"Control"``, which is filename-safe, rather than any
+      spelling containing a separator.
+    * **Leading / trailing / doubled whitespace.** These produce a file that *looks* correct
+      in a directory listing but never matches the key a plot script asks for, so the
+      failure surfaces far away as a ``KeyError`` at plot time instead of here.
+    * **Control characters and path-traversal names**, which have no legitimate use in a key.
+
+    Parameters
+    ----------
+    key : str
+        Proposed figure-data key.
+
+    Returns
+    -------
+    str
+        The validated key, unchanged, so callers can wrap an expression in place.
+
+    Raises
+    ------
+    TypeError
+        If ``key`` is not a string.
+    ValueError
+        If ``key`` is empty or contains an unsafe construct; the message names the
+        offending construct and the convention to use instead.
+    """
+    if not isinstance(key, str):
+        raise TypeError(f"figure-data key must be a str, got {type(key).__name__}")
+    if not key:
+        raise ValueError("figure-data key must not be empty")
+    for sep in ("/", "\\", os.sep):
+        if sep in key:
+            raise ValueError(
+                f"figure-data key {key!r} contains the path separator {sep!r}; the key "
+                "becomes a filename, so this would write into a subdirectory. Use a hyphen "
+                "in the key and keep the slash for the display label only (see "
+                "config.POOLED_CONTROL_KEY vs POOLED_CONTROL_LABEL).")
+    if key != key.strip():
+        raise ValueError(
+            f"figure-data key {key!r} has leading or trailing whitespace; the saved file "
+            "would not match the key any plot script asks for.")
+    if "  " in key:
+        raise ValueError(
+            f"figure-data key {key!r} contains a double space, which is invisible in a "
+            "directory listing but breaks the prefix+' '+suffix lookup in select_by_prefix.")
+    if any(ch.isspace() and ch != " " for ch in key):
+        raise ValueError(
+            f"figure-data key {key!r} contains a tab or newline; use plain spaces.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in key):
+        raise ValueError(f"figure-data key {key!r} contains a control character.")
+    if key in (".", "..") or key.startswith(".."):
+        raise ValueError(f"figure-data key {key!r} is a path-traversal name.")
+    return key
+
+
 def save_modular_data(key, data, output_dir="../data/figure_data/", overwrite=False):
     """
     Save data to disk, choosing format by type: .npy, .parquet, or .pkl.
@@ -154,7 +300,14 @@ def save_modular_data(key, data, output_dir="../data/figure_data/", overwrite=Fa
         Directory to write the file; created if absent.
     overwrite : bool, default False
         If False, skip writing when the file already exists.
+
+    Raises
+    ------
+    ValueError
+        If ``key`` is not filename-safe; see :func:`validate_figure_data_key`.
     """
+    # Fail here, where the bad key is written, rather than at load time in a plot script.
+    validate_figure_data_key(key)
     os.makedirs(output_dir, exist_ok=True)
 
     # 1. Determine best format and serialize
@@ -169,20 +322,13 @@ def save_modular_data(key, data, output_dir="../data/figure_data/", overwrite=Fa
         np.save(buf, data)
         current_bytes = buf.getvalue()
     else:
-        # Fallback for complex nested objects (lists of sessions, dicts of stats).
-        # R8: arrays/DataFrames are handled above; only payloads that cannot be
-        # expressed as those reach here. Warn (naming the embedded class) if the
-        # payload contains live manhattan_maze objects, because such caches break
-        # when class paths change and must be regenerated after a refactor.
         file_path = os.path.join(output_dir, f"{key}.pkl")
-        # Keys on R8_PICKLE_ALLOWLIST are deliberate object caches, so warning on them
-        # every batch run is noise that trains readers to ignore the warning.
-        live_classes = set() if key in R8_PICKLE_ALLOWLIST else _live_mm_object_classes(data)
+        live_classes = set() if key in LIVE_OBJECT_PICKLE_ALLOWLIST else _live_mm_object_classes(data)
         if live_classes:
             warnings.warn(
                 f"Figure cache '{key}' falls back to pickle and embeds live "
                 f"manhattan_maze objects ({', '.join(sorted(live_classes))}); it will "
-                f"not load if those classes move and must be regenerated (R8).",
+                f"not load if those classes move and must be regenerated.",
                 stacklevel=2,
             )
         current_bytes = pickle.dumps(data)
@@ -276,7 +422,7 @@ def load_all_figure_data(data_dir="../data/figure_data/"):
             raise ValueError(
                 f"figure-data key {key!r} exists in two formats: "
                 f"{os.path.basename(loaded_from[key])} and {file_name}. Delete the stale "
-                "one (formats changed during the R8 migration; caches are build artifacts)."
+                "one (cache formats have changed before; caches are build artifacts)."
             )
         loaded_from[key] = file_path
 

@@ -13,19 +13,12 @@ callers use it as follows:
 
 Sharing one extractor between ``gen_*`` and the method is what stops the cache schema
 from drifting away from the method's behaviour, and is why the figure caches no longer
-need to embed live objects (R8).
-
-Frames, not seconds
--------------------
-Tables store absolute ``int64`` video frames plus ``fps``, never pre-converted seconds,
-because different consumers use different time origins over the same rows: a sliced
-segment's own first frame, the parent session's first frame, or the bout's *last* frame
-(``plot_tile_seq(inverse=True)``).  Choosing the origin is the renderer's job.
+need to embed live objects..
 
 Nothing is pre-binned or pre-selected either: histogram bin widths and the
 ``config.py`` example selectors stay authoritative at plot time.
 
-Split out of trajectory.py (R8); re-exported through the ``utils`` facade.
+Split out of trajectory.py; re-exported through the ``utils`` facade.
 """
 
 import numpy as np
@@ -84,13 +77,6 @@ def get_bout_path_data(bout, reference_frame=None):
             Experiment nickname, or ``""`` if the bout is detached (constant).
         ``session_idx``, ``bout_idx`` : int64
             Session and bout indices used in the auto-title; -1 when unknown (constant).
-
-    Notes
-    -----
-    The mask is deliberately *not* encoded here.  Maze geometry is passed to the
-    renderer as a live :class:`~manhattan_maze.mask.Mask` (the one legitimate object in
-    the figure caches under R8's fallback clause), so hole layout and port positions
-    cannot go stale relative to ``data/masks/``.
     """
     xys = bout.get_xys()
     frames = bout.get_frames()
@@ -157,11 +143,6 @@ def get_tile_seq_data(bout, goal_tile=None):
         ``fps`` : float
             Frames per second (constant), so the renderer can convert to seconds.
 
-    Notes
-    -----
-    Tile rows are *not* bout rows: :meth:`Bout._build_tiles_df` splits a cell in two
-    when the animal changes floor within it, so this table is longer than
-    :func:`get_bout_path_data`'s and the two must stay separate caches.
     """
     if goal_tile is None:
         goal_tile = bout.mask.home_tile
@@ -204,13 +185,6 @@ def get_reward_raster_data(session):
             Whether this bout is an outbound (home->out) or homebound (out->home)
             traverse, i.e. whether it earned an Out or Home reward.
 
-    Notes
-    -----
-    ``bout_idx`` is the bout's *position*, which is how the method indexes
-    ``np.cumsum(...)`` with :meth:`Session.get_traverse_indices` output.  On a session
-    sliced with :meth:`Session.slice` the two only agree after
-    :meth:`Session.reset_index`; this table reproduces the method's behaviour rather
-    than silently diverging from it.
     """
     cum_duration_s = np.cumsum(session.get_bout_stats(unit="duration"))
     ho_indices, oh_indices = session.get_traverse_indices()
@@ -332,15 +306,6 @@ def get_step_times_data(session, unit="tile"):
     ------
     ValueError
         If ``unit`` is not "tile" or "corridor".
-
-    Notes
-    -----
-    Deliberately *not* binned here.  Bin width and time limit are render parameters
-    supplied per figure panel (3 s / 120 s for the Mask-D speed panel, 300 s / 7200 s
-    for the Mask-A one), so pre-binning in ``gen_*`` would bake one panel's choice into
-    the cache.  :func:`~manhattan_maze.plot_behavior.binned_step_rate` does the binning
-    and additionally needs the two session scalars carried by
-    :func:`get_session_manifest_data`.
     """
     step_times_s, elapsed_frames = [], 0
     for bout in session:
@@ -379,7 +344,7 @@ def get_session_manifest_data(sessions, cache=None, cohort_rows=None):
         ``cache`` column so several panels can share one manifest key.
     cohort_rows : sequence of int or None, default None
         Row of the corresponding whole-cohort metric array (e.g.
-        ``"Control Mask A duration"``) that each example session occupies -- normally the
+        ``"Sibling Mask A duration"``) that each example session occupies -- normally the
         ``np.random.choice`` indices the producer used to pick them.  Recording these
         replaces the numerical identity join that plot scripts previously did to recover
         an example's cohort row.  None writes the -1 sentinel.
@@ -433,37 +398,71 @@ def get_session_manifest_data(sessions, cache=None, cohort_rows=None):
     return pd.DataFrame(rows)
 
 
-def _or_missing(value, missing=-1):
+def _or_missing(value):
     """
-    Return ``value`` as an int, or ``missing`` when it is None.
+    Return ``value`` as an int, or the -1 sentinel when it is None.
+
+    -1 is written instead of a null so the column stays ``int64``; a null would promote
+    it to ``float64`` and render indices as ``1.0``.
 
     Parameters
     ----------
     value : int or None
         Index that may be absent on a detached object.
-    missing : int, default -1
-        Sentinel written instead of a null, so the column stays ``int64`` (a null would
-        promote it to ``float64`` and render indices as ``1.0``).
 
     Returns
     -------
     int
-        ``int(value)``, or ``missing``.
+        ``int(value)``, or ``-1``.
     """
-    return missing if value is None else int(value)
+    return -1 if value is None else int(value)
 
 
-def get_example_session_tables(sessions, cache=None, cohort_rows=None):
+#: Table suffixes produced by the example-table builders, in writing order.
+EXAMPLE_TABLE_SUFFIXES = ("bout steps", "tile steps", "bout meta", "manifest")
+
+
+def _apply_subset(tables, subset):
+    """
+    Restrict an example-table dict to ``subset``, or return it whole when ``subset`` is None.
+
+    The builders below assemble the full four-table set because deriving one table is
+    nearly free once the bouts are walked.  *Writing* all four is not free, though: a
+    ``tile steps`` frame for a whole session is the largest thing in the figure cache, and
+    several example families have panels that only ever read one or two of the four.
+    ``subset`` lets the producer cache just those, without changing what the builder
+    computes or how the remaining tables are keyed.
+
+    Parameters
+    ----------
+    tables : dict of {str: pandas.DataFrame}
+        Full table set, keyed by suffix.
+    subset : iterable of str or None
+        Suffixes to keep.  ``None`` keeps everything.
+
+    Returns
+    -------
+    dict of {str: pandas.DataFrame}
+        Filtered view, preserving the builder's key order.
+
+    Raises
+    ------
+    ValueError
+        If ``subset`` names a suffix the builder does not produce -- a typo there would
+        otherwise silently cache nothing.
+    """
+    if subset is None:
+        return tables
+    unknown = set(subset) - set(tables)
+    if unknown:
+        raise ValueError(f"unknown example-table suffix(es) {sorted(unknown)}; "
+                         f"expected a subset of {sorted(tables)}")
+    return {k: v for k, v in tables.items() if k in set(subset)}
+
+
+def get_example_session_tables(sessions, cache=None, cohort_rows=None, subset=None):
     """
     Build the full set of flat tables for a list of example sessions.
-
-    This is what ``gen_*.py`` calls to replace a pickled list of live
-    :class:`~manhattan_maze.trajectory.Session` objects.  Every bout of every session is
-    exported -- the *superset* -- because a long-format table of a whole session costs
-    about two orders of magnitude less than the pickle did, and exporting everything
-    keeps the ``config.py`` example selectors (``MASK_A_SEGMENT_BOUTS``,
-    ``MASK_D_MOTIF_TRAVERSES``, ...) authoritative at *plot* time rather than baking one
-    selection into the cache.
 
     Parameters
     ----------
@@ -475,6 +474,9 @@ def get_example_session_tables(sessions, cache=None, cohort_rows=None):
     cohort_rows : sequence of int or None, default None
         Row each example occupies in the corresponding whole-cohort metric array; passed
         through to :func:`get_session_manifest_data`.
+    subset : iterable of str or None, default None
+        Table suffixes to return (see :data:`EXAMPLE_TABLE_SUFFIXES`).  ``None`` returns
+        all four.  Rows are unaffected -- this only drops whole tables.
 
     Returns
     -------
@@ -495,21 +497,6 @@ def get_example_session_tables(sessions, cache=None, cohort_rows=None):
             :func:`get_session_manifest_data`, carrying the session scalars and the
             ``(animal_name, session_idx)`` pairs that let object-needing consumers
             reload from a :class:`DataLoader`.
-
-    Notes
-    -----
-    Only *primitive* tables are returned.  The distance-over-time frame and the
-    speed-histogram point process are both fully derivable from ``"tile steps"`` (plus
-    scalars already in ``"bout meta"`` and ``"manifest"``), so caching them too would
-    store the same numbers three times; :func:`derive_tile_distance_table` and
-    :func:`derive_step_times` reconstruct them at plot time instead.
-
-    Manifests are deliberately per-family rather than one repo-wide key: the producer
-    scripts run in parallel from ``batch_generate_figure_data.py``, so a single shared
-    manifest file would be clobbered last-writer-wins.
-
-    Consumes no ``np.random``, so inserting a call into a ``gen_*`` script cannot shift
-    the RNG stream that selects which animals are the examples (R11).
     """
     bout_steps, tile_steps, bout_meta = [], [], []
 
@@ -541,23 +528,17 @@ def get_example_session_tables(sessions, cache=None, cohort_rows=None):
                 "session_idx": np.int64(path["session_idx"].iloc[0]),
             })
 
-    return {
+    return _apply_subset({
         "bout steps": _concat(bout_steps),
         "tile steps": _concat(tile_steps),
         "bout meta": pd.DataFrame(bout_meta),
         "manifest": get_session_manifest_data(sessions, cache=cache, cohort_rows=cohort_rows),
-    }
+    }, subset)
 
 
 def derive_bout_path_table(bout_steps, bout_meta_row):
     """
     Rebuild one bout's path frame from the cached primitive tables.
-
-    Produces exactly what :func:`get_bout_path_data` would have returned, so
-    :func:`~manhattan_maze.plot_behavior.plot_bout_path` can be driven from
-    ``data/figure_data``.  The per-step ``"bout steps"`` table is deliberately narrow, so
-    the annotation scalars (duration, bout type, start time) come from the matching
-    ``"bout meta"`` row rather than being repeated on every step.
 
     Parameters
     ----------
@@ -715,14 +696,9 @@ def derive_step_times(tile_steps, fps):
     return pd.DataFrame({"step_time_s": np.concatenate(step_times).astype(float)})
 
 
-def get_example_bout_tables(labelled_bouts, cache=None):
+def get_example_bout_tables(labelled_bouts, cache=None, subset=None):
     """
-    Build flat tables for a cache that holds individual bouts rather than sessions.
-
-    Replaces the pickled ``[(label, Bout), ...]`` example-traverse caches.  ``label`` is
-    whatever the producer keyed on -- a traverse index for the Mask-A/Mask-D traverse
-    panels, a *day number* for the acortical memory panel -- so it is stored in a
-    generic ``label`` column rather than something traverse-specific.
+    Build flat tables for a cache that holds individual bouts rather than sessions
 
     Parameters
     ----------
@@ -731,6 +707,9 @@ def get_example_bout_tables(labelled_bouts, cache=None):
         position.
     cache : str or None, default None
         Figure-data family name recorded in the manifest's ``cache`` column.
+    subset : iterable of str or None, default None
+        Table suffixes to return (see :data:`EXAMPLE_TABLE_SUFFIXES`).  ``None`` returns
+        all four.
 
     Returns
     -------
@@ -739,12 +718,6 @@ def get_example_bout_tables(labelled_bouts, cache=None):
         (the position in ``labelled_bouts``).  ``bout_idx`` carries the bout's own index
         within its session, and ``manifest`` gives one row per bout with the
         ``(animal_name, session_idx, bout_idx)`` needed to reload it live.
-
-    Notes
-    -----
-    Unlike :func:`get_example_session_tables` there is nothing to take the superset of:
-    the producer already chose these bouts, and the choice is a hardcoded index list in
-    the ``gen_*`` script rather than a ``config.py`` selector.
     """
     bout_steps, tile_steps, bout_meta, manifest = [], [], [], []
 
@@ -784,12 +757,12 @@ def get_example_bout_tables(labelled_bouts, cache=None):
             "mask_name": getattr(bout.mask, "name", None) or "",
         })
 
-    return {
+    return _apply_subset({
         "bout steps": _concat(bout_steps),
         "tile steps": _concat(tile_steps),
         "bout meta": pd.DataFrame(bout_meta),
         "manifest": pd.DataFrame(manifest),
-    }
+    }, subset)
 
 
 def _keyed(table, example, bout_idx):

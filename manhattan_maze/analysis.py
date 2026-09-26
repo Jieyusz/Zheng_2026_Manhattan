@@ -4,54 +4,11 @@ Split out of utils.py; see docs.
 """
 import numpy as np
 import pandas as pd
-from tqdm import tqdm
 from collections import Counter
 from manhattan_maze.utils import df_condense_consecutive_repeats, extract_array
 from manhattan_maze.random_walk import reversal_decisions, forward_bias_mle
 
-__all__ = ['select_sessions_by_traverse', 'create_t1_df', 'select_t1_sessions', 'create_mask_learn_seq_df', 'get_animal_df', 'create_ob_df',
-           'check_overlap_percentage', 'get_top_patterns', 'get_turn_at_loc', 'get_first_at_loc', 'get_hole_correctness', 'count_error',
-           'calculate_seq_error', 'calculate_seq_error_rate', 'get_first_learning_session', 'get_animal_repeated_mask_df', 'get_animal_repeated_mask_sessions',
-           'get_session_df_by_day_range', 'get_session_df_by_gap_size', 'get_traverse_data_df', 'get_session_list_from_df',
-           'get_memory_metric_dict_of_mask', 'data_list_to_curve_fit_df', 'get_two_day_data_df', 'extract_x_y_from_data_df',
-           'get_wildtype_d_sessions', 'get_d_transition_matrices', 'select_d_transition_dict', 'count_rewards_over_day',
-           'extract_timepoint_from_array_dict', 'get_mask_learning_count_df', 'get_animal_learning_masks_df', 'select_biclique_offpath_transitions',
-           'renormalize_choice_among_arms', 'journey_distance_seq', 'localize_distance_seq', 'observed_n_pos', 'start_distance',
-           'position_error_matrix', 'cohort_position_error_rate', 'hole_error_rate_by_direction',
-           'sorties_per_journey_by_direction', 'first_journey_corridor_seq',
-           'first_journey_forward_bias_curve', 'first_traverse_forward_bias']
-
-def select_sessions_by_traverse(sessions, n_traverses=0):
-    """
-    Filter sessions by minimum traverse count and return qualifying animal names.
-
-    Parameters
-    ----------
-    sessions : list of Session
-        Session objects to evaluate.  Must be non-empty.
-    n_traverses : int, default 0
-        Minimum number of traverses required for a session to be selected.
-
-    Returns
-    -------
-    list of str
-        Animal names (``session.name``) for sessions with at least
-        ``n_traverses`` traverses.
-
-    Raises
-    ------
-    ValueError
-        If ``sessions`` is empty.
-    """
-    if len(sessions)==0:
-        raise ValueError("sessions is empty")
-
-    nicknames = []
-    for session in tqdm(sessions): # counting the numbers may take sometime
-        n_rewards =  len(session.filter("traverse")) # count the number of traverses in the session Mask A
-        if n_rewards >= n_traverses:
-            nicknames.append(session.name)
-    return nicknames
+__all__ = ['create_t1_df', 'select_t1_sessions', 'create_mask_learn_seq_df', 'get_animal_df', 'check_overlap_percentage', 'get_top_patterns', 'get_turn_at_loc', 'get_first_at_loc', 'get_hole_correctness', 'count_error', 'calculate_seq_error', 'calculate_seq_error_rate', 'get_first_learning_session', 'get_animal_repeated_mask_df', 'get_animal_repeated_mask_sessions', 'get_session_df_by_gap_size', 'get_traverse_data_df', 'get_session_list_from_df', 'data_list_to_curve_fit_df', 'get_two_day_data_df', 'extract_x_y_from_data_df', 'get_wildtype_d_sessions', 'get_wildtype_mask_a_nicknames', 'get_d_transition_matrices', 'select_d_transition_dict', 'count_rewards_over_day', 'get_mask_learning_count_df', 'get_animal_learning_masks_df', 'select_biclique_offpath_transitions', 'renormalize_choice_among_arms', 'journey_distance_seq', 'localize_distance_seq', 'observed_n_pos', 'position_error_matrix', 'cohort_position_error_rate', 'hole_error_rate_by_direction', 'sorties_per_journey_by_direction', 'first_journey_corridor_seq', 'first_journey_forward_bias_curve', 'first_traverse_forward_bias', 'pin_example_rows']
 
 
 def create_t1_df(mdf):
@@ -110,7 +67,7 @@ def select_t1_sessions(data, t1_df, session_idx=0, mask_name="A"):
     return sessions
 
 
-def create_mask_learn_seq_df(mdf, animals, mask_list, generalization_only=True):
+def create_mask_learn_seq_df(mdf, animals, mask_list):
     """
     Build a dataframe of mask-learning order per animal.
 
@@ -127,9 +84,6 @@ def create_mask_learn_seq_df(mdf, animals, mask_list, generalization_only=True):
         Animal identifiers (substrings of ``Nickname``).
     mask_list : list of str
         Mask labels to include (e.g., ``['A', 'B', 'C']``).
-    generalization_only : bool, default True
-        If True, skip animals that appear in fewer than two masks from
-        ``mask_list``.
 
     Returns
     -------
@@ -146,7 +100,7 @@ def create_mask_learn_seq_df(mdf, animals, mask_list, generalization_only=True):
         mask_first_df = mask_first_df[mask_first_df.index.isin(mask_list)]
         # turn this index back into Mask and reset index
         mask_first_df.reset_index(inplace=True, drop=False)
-        if len(mask_first_df) == 1 and generalization_only:
+        if len(mask_first_df) == 1:
             continue
         # name this first index as mask order
         mask_first_df = mask_first_df.sort_values(by=["Day", "Session_idx"],
@@ -208,36 +162,6 @@ def get_animal_df(mdf, animal_name):
     return animal_session_df
 
 
-def create_ob_df(mdf):
-    """
-    Build a dataframe for olfactory-bulb-ablated animals.
-
-    Selects animals whose ``Nickname`` contains 'B' or 'C' (ablation cohorts),
-    then computes days since first exposure and an experiment count per animal.
-
-    Parameters
-    ----------
-    mdf : pd.DataFrame
-        Master metadata dataframe with columns ``Nickname`` (str), ``Age`` (int),
-        and ``Condition`` (str).
-
-    Returns
-    -------
-    pd.DataFrame
-        Columns: ``Nickname``, ``Animal`` (first 2 chars of Nickname),
-        ``Age``, ``Condition``, ``Day_since_first_exp`` (int, 1-based),
-        ``Experiment_count`` (int, last character of Nickname parsed as int).
-    """
-    # albation experiments (animal with B and C)
-    nicknames_ablated = mdf[mdf["Nickname"].str.contains("B") | mdf["Nickname"].str.contains("C")].Nickname.tolist()
-    ob_df = pd.DataFrame({"Nickname": nicknames_ablated, "Animal": [nickname[:2] for nickname in nicknames_ablated],
-                          "Age": [mdf[mdf.Nickname == nickname].Age.values[0] for nickname in nicknames_ablated],
-                          "Condition": [mdf[mdf.Nickname == nickname].Condition.values[0] for nickname in nicknames_ablated],})
-    # calculate the day of exposure, grouped by animal
-    ob_df["Day_since_first_exp"] = ob_df.groupby("Animal").Age.transform(lambda x: x - np.min(x) + 1)  # add 1 for first day, since first experiment
-    ob_df["Experiment_count"] = ob_df["Nickname"].transform(lambda x:int(x[-1])) # get the experiment number
-    return ob_df
-
 
 def check_overlap_percentage(list_1, list_2):
     """
@@ -265,6 +189,8 @@ def check_overlap_percentage(list_1, list_2):
 def get_top_patterns(sequence, pattern_length=3, top_n=10):
     """
     Find the top-N most frequent n-grams (sub-sequences) in a sequence.
+
+    Not called by the figure pipeline; used by ``notebooks/mask_d_pre_reward_sorties.ipynb``.
 
     Parameters
     ----------
@@ -593,50 +519,8 @@ def get_animal_repeated_mask_sessions(data, sub_mdf, animal, mask_name, **kwargs
     return sessions, days
 
 
-def get_session_df_by_day_range(sub_mdf, mask_name, day_range=(0, 1), first_only=True,
-                                self_day_reference=True):
-    """
-    Retrieve sessions within a relative day range for a given mask.
 
-    Parameters
-    ----------
-    sub_mdf : pd.DataFrame
-        Master metadata dataframe subset with an ``Animal`` column.
-    mask_name : str
-        Mask label to filter on.
-    day_range : tuple[int, int], default (0, 1)
-        (start, stop) in relative days (start inclusive, stop exclusive).
-        Day 0 is the first day the animal was exposed to ``mask_name`` when
-        ``self_day_reference=True``.
-    first_only : bool, default True
-        If True, keep only one session per animal (first occurrence).
-    self_day_reference : bool, default True
-        If True, rebase Day values relative to each animal's first session
-        with ``mask_name``.
-
-    Returns
-    -------
-    pd.DataFrame
-        Concatenated session rows matching the day range.  Index is reset.
-    """
-    animals = sub_mdf["Animal"].unique().tolist()
-    session_df_list = []
-    for animal in animals:
-        animal_df = get_animal_df(sub_mdf, animal).reset_index()
-        animal_df = animal_df[animal_df.Mask == mask_name]
-        if self_day_reference: # substract the first day of this mask for each animal, so that the day range is relative to the first day of this mask
-            animal_df["Day"] = animal_df["Day"] - animal_df["Day"].iloc[0]
-        for day in range(day_range[0], day_range[1]):
-            day_df = animal_df[animal_df.Day == day]
-            session_df_list.append(day_df)
-
-    session_df = pd.concat(session_df_list, ignore_index=True)
-    if first_only: # only one session per animal
-        session_df, _ = df_condense_consecutive_repeats(session_df, column_name="Animal")
-    return session_df
-
-
-def get_session_df_by_gap_size(sub_mdf, mask_name, gap_size=(1, 2), self_day_reference=True):
+def get_session_df_by_gap_size(sub_mdf, mask_name, gap_size=(1, 2)):
     """
     Identify session pairs that bracket inter-session gaps of a given size.
 
@@ -649,9 +533,6 @@ def get_session_df_by_gap_size(sub_mdf, mask_name, gap_size=(1, 2), self_day_ref
     gap_size : tuple[int, int], default (1, 2)
         (min_gap, max_gap) in days (min inclusive, max exclusive).
         Gaps are computed on the first-session-per-day timeline.
-    self_day_reference : bool, default True
-        If True, rebase Day values relative to the first session with
-        ``mask_name``.
 
     Returns
     -------
@@ -668,7 +549,7 @@ def get_session_df_by_gap_size(sub_mdf, mask_name, gap_size=(1, 2), self_day_ref
     prev_session_df_list = []
     post_session_df_list = []
     for animal in animals:
-        repeated_mask_df = get_animal_repeated_mask_df(sub_df=sub_mdf, animal=animal, mask_name=mask_name, self_day_reference=self_day_reference,
+        repeated_mask_df = get_animal_repeated_mask_df(sub_df=sub_mdf, animal=animal, mask_name=mask_name, self_day_reference=True,
                                                        first_in_day=True)
         # find the sessions with gaps within the range of gap size range:
         repeated_mask_df["Day_gap"] = repeated_mask_df["Day"].diff().fillna(0) # calculate the gap size between sessions, fill the first one with 1
@@ -734,58 +615,6 @@ def get_session_list_from_df(data, session_df):
     return session_list
 
 
-def get_memory_metric_dict_of_mask(data, sub_mdf, mask_name, day_ranges, size=10,
-                                   metric_list=None, traverse=True, first_only=True, slice=False):
-    """
-    Extract metric values across day-ranges for a mask into a nested dictionary.
-
-    Parameters
-    ----------
-    data : dict-like
-        Data object indexed by nickname and session index.
-    sub_mdf : pd.DataFrame
-        Master metadata dataframe subset.
-    mask_name : str
-        Mask label to analyse.
-    day_ranges : list of tuple[int, int]
-        List of (start, stop) day ranges passed to
-        :func:`get_session_df_by_day_range`.
-    size : int, default 10
-        Number of traverses per session to retain (passed to
-        :func:`extract_array`).
-    metric_list : list of str or None, default None
-        Metrics to extract.  Defaults to ``['duration', 'turn error rate']``.
-    traverse : bool, default True
-        If True, filter sessions to traverses only before extracting metrics.
-    first_only : bool, default True
-        If True, keep only one session per animal per day range.
-    slice : bool, default False
-        If True, use ``get_slice_stats`` instead of ``get_bout_stats``.
-
-    Returns
-    -------
-    dict of {str: list of tuple[tuple, np.ndarray]}
-        Keys are metric names; values are lists of (day_range, array) tuples
-        where array has shape (n_animals, size).
-    """
-    if metric_list is None:
-        metric_list = ["duration", "turn error rate"]
-    # create a nested list to store each metric
-    metric_values_dict = {metric: [] for metric in metric_list}
-    for day_range in day_ranges:
-        session_df = get_session_df_by_day_range(sub_mdf, mask_name, day_range, first_only=first_only)
-        sessions = get_session_list_from_df(data, session_df)
-        if traverse:
-            sessions = [s.filter("traverse") for s in sessions]
-        for metric in metric_list:
-            if slice:
-                data_list = [s.get_slice_stats(metric) for s in sessions]
-            else:
-                data_list = [s.get_bout_stats(metric) for s in sessions]
-            array = extract_array(data_list, size=size)
-            metric_values_dict[metric].append((day_range, array))
-    return metric_values_dict
-
 
 def data_list_to_curve_fit_df(data_list, animal=None):
     """
@@ -814,7 +643,7 @@ def data_list_to_curve_fit_df(data_list, animal=None):
     return data_df
 
 
-def get_two_day_data_df(t1_df, data, mdf, data_type="duration", traverse=True, day1_only=False, **kwargs):
+def get_two_day_data_df(t1_df, data, mdf, data_type="duration", traverse=True, **kwargs):
     """
     Build a two-day learning dataframe for curve fitting.
 
@@ -834,8 +663,6 @@ def get_two_day_data_df(t1_df, data, mdf, data_type="duration", traverse=True, d
         Metric to extract per bout.
     traverse : bool, default True
         If True, filter sessions to traverses before extracting metrics.
-    day1_only : bool, default False
-        If True, include only Day 1 data (skip Day 2 sessions).
     **kwargs
         Forwarded to ``session.get_bout_stats``.
 
@@ -865,8 +692,6 @@ def get_two_day_data_df(t1_df, data, mdf, data_type="duration", traverse=True, d
                                  "b":bout_idx+1, "Value": day1_values[bout_idx]})
         day2_traj = data[nn]
         day2_age = mdf[mdf.Nickname==nn].Age.values[0]
-        if day1_only:
-            continue
         for s_idx, s in enumerate(day2_traj):
             if traverse:
                 s = s.filter("traverse")
@@ -902,6 +727,8 @@ def extract_x_y_from_data_df(data_df, y_name, x_columns=None,):
     """
     Extract design matrix X and response vector y from a dataframe.
 
+    Not called by the figure pipeline; used by ``notebooks/2602_supp_two_day_model_comparison.ipynb``.
+
     Parameters
     ----------
     data_df : pd.DataFrame
@@ -924,6 +751,27 @@ def extract_x_y_from_data_df(data_df, y_name, x_columns=None,):
     x = data_df[x_columns].to_numpy()
     y = data_df[y_name].to_numpy()
     return x.T, y
+
+
+def get_wildtype_mask_a_nicknames(mdf):
+    """
+    Select the Day-1 Mask-A BL6J cohort (n = 25), shared by the wildtype producers.
+
+    Parameters
+    ----------
+    mdf : pd.DataFrame
+        Master metadata dataframe.
+
+    Returns
+    -------
+    list of str
+        Nicknames in metadata order; index with ``data[nickname][1]`` for the Mask-A session.
+    """
+    nicknames = mdf[(mdf["Config_label_list"] == "O, A")
+                    & (mdf["Nickname"].str.contains("a1"))
+                    & (mdf["Genotype"] == "BL6J")].Nickname.tolist()
+    t1_animals = set(mdf[mdf["Nickname"].str.contains("t1")].Animal)
+    return [nn for nn in nicknames if nn.split("_")[0] in t1_animals]
 
 
 def get_wildtype_d_sessions(data, mdf, session_idx=1):
@@ -1143,6 +991,8 @@ def count_rewards_over_day(data, sub_mdf, animal_name, mask_name, start_time=0, 
     """
     Count rewards received in a time window across mask sessions for one animal.
 
+    Not called by the figure pipeline; used by ``notebooks/2510_whiteboard.ipynb``.
+
     Parameters
     ----------
     data : dict-like
@@ -1184,34 +1034,8 @@ def count_rewards_over_day(data, sub_mdf, animal_name, mask_name, start_time=0, 
     return rewards_per_session, experiment_days
 
 
-def extract_timepoint_from_array_dict(data_dict, t):
-    """
-    Slice the same time index from all arrays in a dictionary.
 
-    Parameters
-    ----------
-    data_dict : dict of {any: np.ndarray}
-        Values are 2-D arrays of shape (n_animals, n_time).
-    t : int
-        Time index to extract.  Must be < the minimum n_time across all arrays.
-
-    Returns
-    -------
-    dict of {any: np.ndarray}
-        Same keys; each value is a 1-D array of shape (n_animals,) at time t.
-
-    Raises
-    ------
-    AssertionError
-        If ``t`` is out of range for any array in ``data_dict``.
-    """
-    # check if t is within the range of the array
-    array_shape = [value.shape[1] for value in data_dict.values()]
-    assert t < min(array_shape) and t >=0, f"t must be smaller than the length of the array shape {array_shape}"
-    return {key:value[:, t] for key, value in data_dict.items()}
-
-
-def get_mask_learning_count_df(data, sub_mdf, mask_names=None, high_reward_number=19.9):
+def get_mask_learning_count_df(data, sub_mdf):
     """
     Count animals that attempted and learned each mask.
 
@@ -1221,11 +1045,6 @@ def get_mask_learning_count_df(data, sub_mdf, mask_names=None, high_reward_numbe
         Data object indexed by nickname and session index.
     sub_mdf : pd.DataFrame
         Master metadata dataframe subset with an ``Animal`` column.
-    mask_names : list of str or None, default None
-        Masks to evaluate.  Defaults to ``['O', 'E', 'F', 'A', 'B', 'C', 'D']``.
-    high_reward_number : float, default 19.9
-        Reward count threshold above which an animal is considered to have
-        learned a mask (≥ ``high_reward_number`` rewards in at least one session).
 
     Returns
     -------
@@ -1235,8 +1054,9 @@ def get_mask_learning_count_df(data, sub_mdf, mask_names=None, high_reward_numbe
         ``Long_term_animal_list``, ``Num_long_term_animals``,
         ``Highly_rewarded_animal_list``, ``Num_highly_rewarded_animals``.
     """
-    if mask_names is None:
-        mask_names = ["O", "E", "F", "A", "B", "C", "D"]
+    # 19.9 rather than 20 so a session that reached exactly 20 rewards counts as "high".
+    high_reward_number = 19.9
+    mask_names = ["O", "E", "F", "A", "B", "C", "D"]   # presentation order
     animals = sub_mdf["Animal"].unique().tolist()
     session_df = pd.concat([get_animal_df(sub_mdf, animal) for animal in animals],
                                      ignore_index=True)
@@ -1313,26 +1133,9 @@ def get_animal_learning_masks_df(count_df):
 
     return animal_mask_df
 
-
-# ---------------------------------------------------------------------------
-# Error localization along the path graph — position x journey/traverse
-# ---------------------------------------------------------------------------
-# These score *where along a journey* corridor (or tile) errors happen and how
-# that changes over learning, for the path-graph masks (A/B/C), separately per
-# traverse direction (outbound "H-O", homebound "O-H"). A corridor error is a step
-# that fails to bring the animal closer to the reward corridor; errors are
-# referenced to the reward corridor of the whole slice (its terminating-traverse
-# destination) via public Session/Bout methods. See scripts/gen_error_propagation.py.
-
 def journey_distance_seq(journey, unit="corridor"):
     """
     Distance-to-reward over a journey's concatenated bouts.
-
-    The reward corridor (tile) is the journey's terminating-traverse destination
-    — the last element of the concatenated sequence — and every bout is scored
-    against it. Reuses ``Session.concat_corridors_df`` for the sequence and
-    ``Bout.get_corridor_distance_seq`` for the per-corridor distance (tile
-    analogues for ``unit="tile"``). Port repeats at bout seams are preserved.
 
     Parameters
     ----------
@@ -1399,11 +1202,6 @@ def localize_distance_seq(dist, n_pos):
 def observed_n_pos(sessions, unit="corridor"):
     """
     Number of distance-to-reward bins = max distance actually reached + 1.
-
-    Sized from the data, not the graph diameter: the corridor graph spans the
-    whole physical maze but path-graph animals only use the path (Mask A: max
-    distance 9 -> n_pos 10). This admits off-path corridors on masks B/C that sit
-    farther than the home->out geodesic without empty trailing rows or clipping.
     """
     max_d = 0
     for s in sessions:
@@ -1415,28 +1213,10 @@ def observed_n_pos(sessions, unit="corridor"):
     return max_d + 1
 
 
-def start_distance(mask, unit="corridor"):
-    """
-    Distance-to-reward of the start corridor/tile (the home<->out geodesic).
-
-    Used as the 'far' end for colour normalization so the start corridor maps to
-    the far end on every mask; off-path corridors farther than this clamp to it.
-    """
-    if unit == "corridor":
-        return int(mask.corridors_shortest_distance[mask.home_corridor, mask.out_corridor])
-    return int(mask.tiles_shortest_distances[mask.home_tile, mask.out_tile])
-
 
 def position_error_matrix(session, n_pos, count_by="journey", unit="corridor", direction=None):
     """
     Per-session ``(counts, opps)`` of shape ``(n_pos, n_slices)``.
-
-    A column is one journey (``count_by="journey"``: leading sorties + terminating
-    traverse, via ``Session.slice_to_journeys``; sorties-only trailing slices are
-    dropped) or one completed traverse bout (``count_by="traverse"``). Errors are
-    referenced to the reward corridor of that slice. ``direction`` (``"H-O"`` /
-    ``"O-H"``) keeps only slices whose terminating traverse matches; ``None`` keeps
-    both.
     """
     if count_by == "journey":
         slices = [jr for jr in session.slice_to_journeys()
@@ -1460,10 +1240,6 @@ def position_error_matrix(session, n_pos, count_by="journey", unit="corridor", d
 def _cohort_position_mean(matrices, width):
     """
     Mean of per-session ``(n_pos x n_slices)`` rate matrices across animals.
-
-    Each session's matrix is NaN-padded to ``width`` columns (head-aligned, the
-    repo convention via ``extract_array``) then averaged position-by-position with
-    ``np.nanmean`` so animals with fewer slices do not bias later columns.
     """
     import warnings
     n_pos = matrices[0].shape[0]
@@ -1479,12 +1255,7 @@ def _cohort_position_mean(matrices, width):
 
 def cohort_position_error_rate(sessions, n_pos, count_by="traverse", unit="corridor", direction=None):
     """
-    Population-mean error-rate matrix ``(n_pos x width)`` and animal count.
-
-    For each session, ``position_error_matrix`` gives per-slice error counts and
-    opportunities; the per-column error **rate** (``counts / opps``) is averaged
-    across animals with NaN-padding. Row ``d`` is distance-to-reward ``d``; column
-    ``j`` is the ``j``-th slice (journey or traverse) of ``count_by``.
+    Population-mean error-rate matrix ``(n_pos x width)`` and animal count
 
     Returns
     -------
@@ -1506,19 +1277,6 @@ def cohort_position_error_rate(sessions, n_pos, count_by="traverse", unit="corri
 def hole_error_rate_by_direction(sessions, direction, size, include="first"):
     """
     Per-hole turn-error-rate arrays for one traverse direction, ordered close->far.
-
-    Mirrors the ``"error rate by hole"`` map but selectable scoring: ``include=
-    "first"`` is the canonical first-decision-per-hole approach-conditioned rate
-    (chance 0.5); ``include="all"`` reproduces the all-visits map. For each animal,
-    filters to ``direction`` traverses and stacks
-    ``1 - Bout.get_hole_correctness_vec(include, condition="approach")`` into a
-    ``(n_holes, n_bouts)`` array; then, per hole, NaN-pads across animals to
-    ``size`` columns with ``extract_array``.
-
-    ``Mask.get_correct_turns`` orders holes start -> reward for both directions, so
-    the returned list is reversed to run **close -> far from reward** (index 0 =
-    reward side), matching the distance-to-reward colour convention used for the
-    corridor panels.
 
     Returns
     -------
@@ -1545,12 +1303,7 @@ def hole_error_rate_by_direction(sessions, direction, size, include="first"):
 
 def first_journey_corridor_seq(session):
     """
-    Run-length-collapsed corridor sequence of a session's first journey.
-
-    The "first journey" is everything the animal did **before its first reward**, plus the
-    traverse that earned it: the pre-reward outbound sorties (excursions that leave the home
-    port and return to it) followed by the first traverse. This is the window in which any
-    structure the animal has picked up must have been learned *latently*, without reward.
+    Run-length-collapsed corridor sequence of a session's first journey
 
     Parameters
     ----------
@@ -1563,18 +1316,6 @@ def first_journey_corridor_seq(session):
         Corridor indices in order of traversal [corridor index 0-21], with consecutive
         repeats collapsed so that a "reversal" is well defined as
         ``seq[t+1] == seq[t-1]``. Empty if the session contains no traverse.
-
-    Notes
-    -----
-    ``slice_by_traverse_idx(None, 0)`` is exactly the first journey — every bout up to and
-    including traverse 0 — so the sorties need no separate selection; the same
-    ``concat_corridors_df`` idiom is used by :func:`journey_distance_seq`. Verified
-    byte-identical to the previous hand-rolled bout loop (which filtered
-    ``is_sortie() and is_outbound()`` and appended the traverse) on all 79 available
-    sessions across Masks A, D and O.
-
-    No longer strictly read-only: ``concat_corridors_df`` tags each visited bout's
-    ``corridors_df`` with a ``bout_idx`` column, as it does for every other caller.
     """
     if not sorted(sum(session.get_traverse_indices(), [])):
         return np.array([])
@@ -1587,12 +1328,6 @@ def first_traverse_forward_bias(session):
     """
     Reversal-based forward bias :math:`\\hat{\\beta}` over a session's **first traverse**.
 
-    The readout behind the ``Wildtype mice`` row of manuscript ``tab:walker``, which
-    compares the walker and the animals on the first outbound traverse. Scored on exactly
-    the bout that produces column 0 of the ``Wildtype {A,D} Corridor error array``, so
-    :math:`\\mathcal{E}`, :math:`\\rho` and :math:`\\hat{\\beta}` in that table all describe
-    one and the same traverse.
-
     Parameters
     ----------
     session : Session
@@ -1603,18 +1338,6 @@ def first_traverse_forward_bias(session):
     float
         :math:`\\hat{\\beta}` in [0, 1], or NaN if the session contains no traverse or the
         traverse holds no scorable interior decision.
-
-    Notes
-    -----
-    Deliberately **not** the same window as :func:`first_journey_corridor_seq`, which spans
-    the pre-reward sorties *plus* the first traverse and feeds
-    :func:`first_journey_forward_bias_curve`. That journey window carries the latent-learning
-    claim; this one carries the ``tab:walker`` comparison, and the two differ substantially
-    (Mask A 0.62 vs 0.54; Mask D 0.62 vs 0.44), so they must not be interchanged.
-
-    Degrees come from the corridor adjacency matrix; nodes of degree < 2 are dropped by
-    :func:`~manhattan_maze.random_walk.reversal_decisions`, since a reversal at a dead end is
-    forced rather than chosen.
     """
     traverses = session.filter("traverse")
     if len(traverses) == 0:
@@ -1651,18 +1374,6 @@ def first_journey_forward_bias_curve(sessions, win=0.20, n_points=18, min_animal
     """
     Cohort forward-bias curve over the course of the pre-reward first journey.
 
-    For each position on a grid spanning each animal's own first journey
-    (:func:`first_journey_corridor_seq`), pools the reversal decisions lying within
-    ``win / 2`` of that position and fits :math:`\\hat{\\beta}` once over them with
-    :func:`~manhattan_maze.random_walk.forward_bias_mle`, then averages across animals.
-    Positions are *fractional*, so animals with journeys of very different lengths are
-    comparable. A curve that rises above 0.5 before any reward is the latent-learning
-    readout: the animal is navigating with directional persistence that no reward has yet
-    taught it.
-
-    The sliding window is the **only** smoothing applied — there is deliberately no
-    post-hoc moving average on top of it (see Notes).
-
     Parameters
     ----------
     sessions : sequence of Session
@@ -1696,31 +1407,6 @@ def first_journey_forward_bias_curve(sessions, win=0.20, n_points=18, min_animal
         cohort mean :math:`\\hat{\\beta}`; row 2 = SE across animals. Dimensionless. NaN
         where fewer than ``min_animals`` contributed, and (under ``mode="valid"``) at
         positions whose window would overhang an end of the journey.
-
-    Notes
-    -----
-    **One smoothing stage.** Each point is a single fit over its own decisions, so the
-    bandwidth of the curve is exactly ``win`` and nothing else. Averaging :math:`\\hat{\\beta}`
-    *estimates* — rather than pooling their decisions — would additionally bias the result,
-    since :math:`\\hat{\\beta} = 1/(1+\\varphi)` is nonlinear in the reversal count.
-
-    **Why ``"valid"`` is the default.** A window overhanging an end of the journey still
-    yields an unbiased estimate — :func:`~manhattan_maze.random_walk.forward_bias_mle` sums
-    over exactly the decisions supplied, and on a graph whose scored nodes all have degree 2
-    it reduces to the exactly unbiased ``1 - R/N`` — but it rests on about half as many
-    decisions, so those end points swing enough to read as a spurious hook. Plotting only
-    fully-supported positions is the treatment
-    :func:`~manhattan_maze.plot_behavior.plot_individual_memory` already applies to the
-    smoothed solid lines of ``fig:ac_mem_gen`` A (``moving_average(..., mode="valid")`` drawn
-    against ``xs[2:-2]``). At the defaults it drops two points per side, so the curve runs
-    x = 0.118 to 0.882 inside an unchanged 0-to-1 axis.
-
-    **Adjacent points overlap** (by ``1 - 1 / (win * (n_points - 1))``, ~70% at the defaults)
-    and are therefore correlated. They may be read as a continuous estimate but must not be
-    treated as independent samples.
-
-    Windows are fitted **within** an animal before averaging across animals, so a mouse with
-    a long journey does not dominate the cohort mean.
     """
     if mode not in ("valid", "same"):
         raise ValueError(f"mode must be 'valid' or 'same', got {mode!r}")
@@ -1759,3 +1445,42 @@ def first_journey_forward_bias_curve(sessions, win=0.20, n_points=18, min_animal
     cohort_se[supported] = (np.nanstd(per_animal[:, supported], 0)
                             / np.sqrt(n_per_point[supported]))
     return np.vstack([grid, cohort_mean, cohort_se])
+
+
+def pin_example_rows(names, pinned, label):
+    """
+    Positional rows of config-pinned example animals within a cohort's name list.
+
+    Parameters
+    ----------
+    names : sequence of str
+        The whole cohort's animal names/nicknames, in the order its metric arrays are
+        stacked. ``cohort_row`` in the exported manifests is an index into this.
+    pinned : sequence of str
+        Names from ``config``, in the order they should become ``example`` 0, 1, ...
+    label : str
+        Figure-data family name, used in the error message.
+
+    Returns
+    -------
+    numpy.ndarray
+        Row of each pinned name in ``names``; index the cohort with it to get the
+        example sessions, and pass it through as the manifest's ``cohort_row``.
+
+    Raises
+    ------
+    RuntimeError
+        If any pinned name is absent. Raising is the point: a silent substitution is the
+        bug this function exists to prevent, and it yields a figure that is wrong rather
+        than one that is missing.
+    """
+    names = list(names)
+    missing = [n for n in pinned if n not in names]
+    if missing:
+        raise RuntimeError(
+            f"{label} example animal(s) {missing} are not in the selected cohort.\n"
+            f"Cohort ({len(names)}): {names}\n"
+            "Either the metadata/processing status changed or the pin in config.py is "
+            "stale. Pick a replacement and update the config constant -- do NOT fall back "
+            "to a positional index, which is the bug this pin exists to prevent.")
+    return np.array([names.index(n) for n in pinned])

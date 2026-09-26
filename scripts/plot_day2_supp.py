@@ -1,8 +1,8 @@
 import matplotlib.pyplot as plt
 
-from manhattan_maze import plot_utils, utils
+from manhattan_maze import plot_utils, random_walk, utils
 import config
-config.set_plot_style()  # apply manuscript matplotlib style (R6)
+config.set_plot_style()  # apply manuscript matplotlib style
 
 # Argument parsing
 save_path = config.parse_save_path()
@@ -22,20 +22,21 @@ axes_list = [[FIG.add_subplot(gs00[i, j]) for j in range(n_sessions)] for i in r
 
 
 # Metric specifications
-metrics = [ # (unit, axes, stat, ylim, xlabel, ylabel)
-    ("reward intervals", axes_list[0], "mean", 10*60, "Reward #", "Interval (s)"),
-    ("sortie counts", axes_list[1], "mean", 10, "Reward #", "N(sorties)"),
-    ("speed", axes_list[2], "mean", 4, "Traverse #", "Speed (tiles/s)"),
-    ("duration", axes_list[3], "mean", 150, "Traverse #", "Duration (s)"),
-    ("turn error rate", axes_list[4], "mean", 0.5, "Traverse #", "Turn\nerror rate"),
-    # per-step error RATES ([0,1], chance ~0.5 at the axis top) replacing the unbounded counts.
-    # Two-line y-labels so the long "... error rate" text does not overlap the neighbouring panel.
-    ("tile error rate", axes_list[5], "mean", 0.5, "Traverse #", "Tile\nerror rate"),
-    ("corridor error rate", axes_list[6], "mean", 0.5, "Traverse #", "Corridor\nerror rate"),
+# `chance`: a random_walk unit, "turn" for the constant 0.5, or None for a row with no null.
+metrics = [ # (unit, axes, stat, ylim, xlabel, ylabel, chance)
+    ("reward intervals", axes_list[0], "mean", 10*60, "Reward #", "Interval (s)", None),
+    ("sortie counts", axes_list[1], "mean", 10, "Reward #", "N(sorties)", None),
+    ("speed", axes_list[2], "mean", 4, "Traverse #", "Speed (tiles/s)", None),
+    ("duration", axes_list[3], "mean", 150, "Traverse #", "Duration (s)", None),
+    ("turn error rate", axes_list[4], "mean", config.ERROR_RATE_YLIM, "Traverse #", "Turn\nerror rate", "turn"),
+    # per-step error RATES ([0,1]) replacing the unbounded counts. Two-line y-labels so the
+    # long "... error rate" text does not overlap the neighbouring panel.
+    ("tile error rate", axes_list[5], "mean", config.ERROR_RATE_YLIM, "Traverse #", "Tile\nerror rate", "tile"),
+    ("corridor error rate", axes_list[6], "mean", config.ERROR_RATE_YLIM, "Traverse #", "Corridor\nerror rate", "corridor"),
 ]
 
 for session_idx in range(n_sessions): # each figure panel
-    for i, (unit, axes, stat, ylim, xlabel, ylabel) in enumerate(metrics):
+    for i, (unit, axes, stat, ylim, xlabel, ylabel, chance) in enumerate(metrics):
         plot_objects = []
         mask_data_dict, _ = figure_data_dict[f"Day 2 {unit}"][session_idx] # saved by each session
         shade_alpha = 1
@@ -49,6 +50,10 @@ for session_idx in range(n_sessions): # each figure panel
                 bar_displacement=0.25*(mask_idx-1)
             )
             plot_objects.append((line, shade_obj))
+        if chance is not None:
+            plot_utils.plot_chance_line(
+                axes[session_idx], config.TURN_ERROR_CHANCE if chance == "turn"
+                else random_walk.walker_error_rate(figure_data_dict["masks"]["A"], unit=chance))
     # format axes
     plot_utils.add_panel_title(axes_list[0][session_idx], f"Day 2.{session_idx + 1}")
     for k, ax_row in enumerate(axes_list):
@@ -57,11 +62,7 @@ for session_idx in range(n_sessions): # each figure panel
             ax_row[session_idx].set_xlabel("")
 
 axes_list[0][-1].legend(handles=plot_objects, labels=[f"Mask {m}" for m in ["A", "B", "C"]], loc="upper right", fontsize=plot_utils.TICK_SIZE)
-
-# The y-axis (tick numbers + label) lives on the leftmost column only; every row shares
-# one ylim across the four sessions, so a single labelled column suffices. Left tick
-# marks stay on every panel for reading.
-for i, (*_, ylabel) in enumerate(metrics):
+for i, (_unit, _axes, _stat, _ylim, _xlabel, ylabel, _chance) in enumerate(metrics):
     for j in range(n_sessions):
         axes_list[i][j].set_ylabel("")  # plot_array_data set a label on every column
         left = j == 0
@@ -70,8 +71,8 @@ for i, (*_, ylabel) in enumerate(metrics):
     axes_list[i][0].set_ylabel(ylabel)
 
 # Reserve a thin strip at the far left for the panel letters, nudging every axis (and its
-# y tick numbers + label) rightward so the bold letters clear them. Constrained layout
-# ignores manually-placed FIG.text, so without this margin the letters overlap the labels.
+# y-label) rightwards so the letters do not collide with the left-column labels.
+
 FIG.get_layout_engine().set(rect=(0.01, 0.0, 1.0, 1.0))
 plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.01, 0.86), (0.01, 0.69), (0.01, 0.56),
                                    (0.01, 0.43), (0.01, 0.30), (0.01, 0.18)])

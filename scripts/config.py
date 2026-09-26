@@ -14,122 +14,107 @@ Usage
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).parent.parent
+import manhattan_maze as _manhattan_maze
+
+_PACKAGE_ROOT = Path(_manhattan_maze.__file__).resolve().parent.parent
+if _PACKAGE_ROOT != _REPO_ROOT.resolve():
+    raise RuntimeError(
+        f"manhattan_maze was imported from {_PACKAGE_ROOT}, but these scripts live in "
+        f"{_REPO_ROOT.resolve()}.\n"
+        "PYTHONPATH is pointing at a different checkout of this project (e.g. the "
+        "publication export), so the scripts and the library are out of sync -- this "
+        "silently produces a half-updated figure_data cache.\n"
+        f"Fix: PYTHONPATH={_REPO_ROOT.resolve()}")
 
 MAZE_SIZE = 11  # grid dimension of one floor; all tile/corridor indices scale with this
 
 # Canonical genotype order for the acortical-vs-control(-vs-wildtype) comparison plots.
-# Used with utils.select_by_prefix to gather per-genotype arrays from figure_data_dict;
-# slice (e.g. GENOTYPES[:2]) for two-group panels.
-GENOTYPES = ["Acortical", "Control", "Wildtype"]
+GENOTYPES = ["Acortical", "Sibling", "Wildtype"]
 
-# Index into figure_data_dict["Mask A example sessions"] selecting the example
-# animal shown in the first-mask figure. Single source of truth shared by
-# plot_first_mask.py and the supplementary-video driver so both use the same one.
+# --- Merged control group -----------------------------------------------------------
+POOLED_CONTROL_KEY = "Control"     # figure_data key prefix for the pooled group
+POOLED_CONTROL_LABEL = "Control"   # display label; identical to the key by construction
+POOLED_CONTROL_SOURCES = ["Sibling", "Wildtype"]  # concatenation order; fixes point colours
+
+# --- Error-rate panels ----------------------------------------------------------------
+ERROR_RATE_YLIM = 0.52
+# Turn-error null on every mask: one correct turn out of two reachable (main.tex:579).
+# Graph-level nulls are mask-dependent -- use random_walk.walker_error_rate.
+TURN_ERROR_CHANCE = 0.5
+
+# --- Inter-session day-gap bins ------------------------------------------------------
+MASK_A_DAY_GAPS = [(1, 2), (2, 15), (15, 61)]
+MASK_O_DAY_GAPS = [(1, 2), (2, 8), (8, 61)]
+
+# The Day-1 Mask-A example sessions, pinned BY ANIMAL NICKNAME
+MASK_A_EXAMPLE_ANIMALS = ("H2_a1", "V2_a1", "F1_a1")
+# The Day-2.1 example sessions for the overnight-retention comparison (plot_day2.py panel C),
+DAY21_EXAMPLE_ANIMALS = ("E2_t1", "E1_t1", "V2_t1")
 MASK_A_EXAMPLE_ID = 0
-# Number of bouts in the Mask A example segment shown in Panel E of
-# plot_first_mask.py and rendered by Supplementary Video 2. Single source of
-# truth shared by the generator (gen_wildtype_two_day_data.py) and the
-# supplementary-video driver so Panel E, the raster box, and the video all
-# bracket the same window.
+MASK_O_EXAMPLE_NICKNAME = "D3_a1"
 MASK_A_SEGMENT_BOUTS = 29
 # Traverse indices (0-based, into the example session's traverses) drawn as the
-# example-traverse strip in plot_first_mask.py and plot_d_full.py: the first
-# outbound/homebound pair and a late pair. Single source of truth shared by the
-# generators (which also build the overnight-retention comparison from the same
-# indices) and the plot scripts, which now select these rows out of the exported
-# "<base> example bout meta" table by traverse_idx.
-EXAMPLE_TRAVERSE_INDICES = [0, 1, 20, 21]
-# Index into figure_data_dict["Acortical A example sessions"]; shared by
-# plot_ac_rapid.py and the supplementary-video driver.
+# example-traverse strip in plot_first_mask.py (panel F) and plot_d_full.py (panel B):
+EXAMPLE_TRAVERSE_INDICES = [0, 1, 18, 19]
+# The acortical Mask-A example sessions, pinned BY ANIMAL NAME and exported in this order by
+ACORTICAL_A_EXAMPLE_ANIMALS = ("655_a1", "585_a1")
+# The control arm of the same producer (gen_acortical_learning.py), pinned for the same reason.
+SIBLING_A_EXAMPLE_ANIMALS = ("721_a1", "658_a1")
 ACORTICAL_A_EXAMPLE_ID = 0
-# First/last bout of the acortical example segment shown in plot_ac_rapid.py Panel E
-# (and Supplementary Video 5), as a (start, end) bout-index range in Session.slice
-# terms. Previously a bare slice(91, 188) duplicated between the plot script and the
-# video driver.
 ACORTICAL_A_SEGMENT_BOUTS = (91, 188)
-# Which control example session (index into control_sessions) supplies the
-# traverse reference drawn over the acortical example traverses in plot_ac_rapid.py.
-# Its per-mouse colour is looked up so the reference matches that mouse everywhere
-# else (raster / curves).
-CONTROL_TRAVERSE_REF_ID = 1
+# THE per-mouse palette for example-animal rasters and traces, as indices into plt.cm.Dark2.
+EXAMPLE_PALETTE_DARK2 = (3, 7, 4)
+# The reference mouse drawn alongside the acortical example in plot_ac_rapid.py
+AC_RAPID_REF_DARK2 = EXAMPLE_PALETTE_DARK2[0]
+# Number of round trips (outbound/homebound pairs) of the acortical example drawn as the
+# traverse strip in plot_ac_rapid.py Panel D. `traverse_idx` alternates H-O (even) / O-H
+# (odd), so round trip k is the pair (2k, 2k+1) and the panel spans traverse_idx 0..2N-1.
+AC_RAPID_N_ROUND_TRIPS = 10
+AC_RAPID_REF_TRAVERSE_INDICES = (2 * AC_RAPID_N_ROUND_TRIPS - 2, 2 * AC_RAPID_N_ROUND_TRIPS - 1)
 
-# Index into figure_data_dict["Mask D example sessions"] (the last 3 wildtype
-# Day-1 sessions, ordered [W1_a1, T3_a1, T2_a1]) selecting the example animal for
-# every Mask D panel. 1 = T3_a1. Single source of truth shared by plot_d_motif.py
-# (motif strip), plot_d_supp.py (speed panel), gen_endotaxis.py + gen_wildtype_d_data.py
-# (example corridor/traverse data), and the supplementary-video driver, so all Mask D
-# example panels show the same animal.
+# The Mask-D example sessions, pinned BY ANIMAL NICKNAME.
+MASK_D_EXAMPLE_ANIMALS = ("W1_a1", "T3_a1", "T2_a1")
 MASK_D_EXAMPLE_ID = 1
 # The six consecutive (late, most-learned) traverse indices shown in the Mask D motif
-# strip (plot_d_motif.py Panel and Supplementary Video 4) -- T3_a1's last six.
 MASK_D_MOTIF_TRAVERSES = [96, 97, 98, 99, 100, 101]
-# Which animal's three route-similarity matrices are drawn as the example triplet is no
-# longer a constant: positional indices into the saved similarity lists went stale on every
-# regeneration (the cohort order comes from set(), which Python reshuffles per process).
-# utils.select_similarity_example picks the richest triplet by content instead, and owns its
-# own SIMILARITY_EXAMPLE_MIN_SIDE threshold.
 
-# Acortical mask-E example: the mouse/session whose early-vs-late traverses illustrate
-# the generalization concept, and which traverse indices to show. Selected in
-# gen_ac_generalization.py ("Acortical E traverse examples" / "Acortical first E example
-# session"); kept here so the exemplar mouse lives in one place.
 ACORTICAL_E_EXAMPLE_MOUSE = "076_a1"
 ACORTICAL_E_EXAMPLE_TRAVERSES = [0, 1, 10, 11]
 
 DATA_DIR  = _REPO_ROOT / "data"
 SAVE_DIR  = DATA_DIR / "figure_data"
 FIGURES_DIR = _REPO_ROOT / "figures" / "pdf"
-# Local, gitignored export target for the paper/Overleaf figure copies written by
-# update_overleaf_plots.py. Kept in-repo under figures/ (portable, derived from __file__)
-# rather than a machine-specific external path (R5); regenerated, so gitignored with figures/.
 PAPER_FIGURES_DIR = _REPO_ROOT / "figures" / "paper_figures"
 
 # DataLoader keyword arguments shared by every gen_*.py script.
 DATALOADER_KWARGS = dict(
     metadata_filename="manhattan_metadata_published.csv",
-    manual_fixes_path=None,
-    manual_fixes=None,
+    manual_fixes_path="manual_fixes/manual_fixes.json",
+    manual_fixes=True,
     force_reprocess=False,
 )
 
 # Curve-fitting specifications for the two learning-curve models (Eqs. 1 and 2).
 # Each entry: (data_type, params_name, params_latex, p0, lower_bounds, upper_bounds).
 # delta (δ): duration learning rate; epsilon (ε): turn-error learning rate
-# (manuscript notation; see docs/notation_guide.md). params_latex holds
-# each parameter's manuscript symbol, aligned with params_name, for figure labels.
-# Previously stored in manhattan_maze.utils.curve_fit_tuples.
 CURVE_FIT_SPECS = [
     ("duration",        ["D_infty", "D_0", "delta"],   [r"$D_\infty$", r"$D_0$", r"$\delta$"],   [20,  200, 0.1], [2,     5,   0.01], [60,  800, 1]),
     ("turn error rate", ["E_infty", "E_0", "epsilon"], [r"$E_\infty$", r"$E_0$", r"$\epsilon$"], [0.1, 0.5, 0.1], [0.001, 0.1, 0.01], [0.5, 1,   1]),
 ]
 
 # Parameter name -> manuscript LaTeX label, derived from CURVE_FIT_SPECS so the
-# symbols live in one place. Used for figure tick labels (e.g. plot_ci_ratios).
 PARAM_LATEX = {
     name: latex
     for _data_type, names, latexes, *_bounds in CURVE_FIT_SPECS
     for name, latex in zip(names, latexes)
 }
-# Data-anchored late-performance labels: the two-day curve-derived ratio panel
-# reports the fitted curve at a late in-range traverse (D_late/E_late) instead of
-# the unidentifiable t→∞ asymptote (D_infty/E_infty). See compute_two_day_ratio_table.
 PARAM_LATEX["D_late"] = r"$D_{\mathrm{late}}$"
 PARAM_LATEX["E_late"] = r"$E_{\mathrm{late}}$"
-
-# Jaccard traverse-similarity measures (Mask D motif analysis): plain data/stats
-# label -> manuscript LaTeX label. O = outbound, H = homebound, H' = reversed
-# homebound. Ordered O,O / H,H / O,H' to match the similarity-matrix columns.
 SIMILARITY_LATEX = {
     "J(O, O)":  r"$J_{\mathrm{O, O}}$",
     "J(H, H)":  r"$J_{\mathrm{H, H}}$",
     "J(O, H')": r"$J_{\mathrm{O, H'}}$",
 }
-
-# Traverse-direction axis labels (similarity-matrix axes): plain bout-type string ->
-# manuscript LaTeX. Same H-O / O-H / O-H' convention, set in Computer-Modern math (the
-# figure style keeps mathtext.fontset='cm' while annotation is sans-serif); the
-# minus is wrapped as {-} so mathtext keeps the tight hyphen (no operator spacing).
-# The plain keys match the canonical bout-type strings used elsewhere as data labels.
 TRAVERSE_LATEX = {
     "H-O":  r"$\mathrm{H{-}O}$",
     "O-H":  r"$\mathrm{O{-}H}$",
@@ -183,7 +168,7 @@ def parse_save_path(default=None):
     Parse the ``-s/--save_path`` CLI argument shared by every figure script.
 
     Centralises the argparse boilerplate that was duplicated verbatim across all
-    ``scripts/plot_*.py`` so the output directory lives in one place (R5).
+    ``scripts/plot_*.py`` so the output directory lives in one place.
 
     Parameters
     ----------
@@ -207,7 +192,7 @@ def parse_save_path(default=None):
 
 def save_figure(fig, filename, save_path=None):
     """
-    Write a manuscript figure PDF with the standard, figure-wide settings (R5).
+    Write a manuscript figure PDF with the standard, figure-wide settings.
 
     Every figure is saved with ``transparent=True``, ``dpi=300`` and
     ``bbox_inches="tight"`` so the export settings match across the manuscript.
@@ -243,6 +228,9 @@ def bottleneck_transition_colors():
     return goal_color, control_colors
 
 
+# Raw Mask-D index of the bottleneck corridor.
+BOTTLENECK_CORRIDOR = 1
+
 def bottleneck_transition_specs():
     """
     Return the Mask-D bottleneck corridor-transition specs (raw corridor indices).
@@ -258,6 +246,8 @@ def bottleneck_transition_specs():
     :func:`bottleneck_transition_colors`).
     """
     return [
-        {"label": "Outbound",  "start": 19, "goal": 1, "controls": [5, 3, 7, 9], "outbound": True},
-        {"label": "Homebound", "start": 12, "goal": 1, "controls": [2, 4, 6, 8], "outbound": False},
+        {"label": "Outbound",  "start": 19, "goal": BOTTLENECK_CORRIDOR,
+         "controls": [5, 3, 7, 9], "outbound": True},
+        {"label": "Homebound", "start": 12, "goal": BOTTLENECK_CORRIDOR,
+         "controls": [2, 4, 6, 8], "outbound": False},
     ]

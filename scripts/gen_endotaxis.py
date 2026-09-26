@@ -15,13 +15,11 @@ Saved keys
 "Wildtype A example learned signal Out"    : log goal-signal over learning (Mask A, Out goal).
 "Wildtype D endotaxis corridor order"      : (corridor_index_order, order_operator) for the outskirt-removed 18-corridor display space.
 "Wildtype D corridor transition matrices"  : (n_sessions, size, 18, 18) directional P(start->end) in display order.
-"Wildtype D {biclique 1,2} offpath transitions" / "... offpath choice ratios"
-                                           : off-shortest-path within-biclique transitions (raw counts / normalized choice ratios).
-"Wildtype D shortest path ordered"         : shortest-path corridors in display order.
+"Wildtype D {biclique 1,2} offpath choice ratios" : off-shortest-path within-biclique transitions, normalized over the 4 choices.
 "Wildtype D example corridor seq"          : example Mask-D first-journey corridor sequence in display order.
 "Wildtype D corridor adjacency"            : (18, 18) static reduced corridor graph in display order.
-"Wildtype D example learned signal {Out,Home}" / "... learned adjacency {Out,Home}"
-                                           : endotaxis learned signal / adjacency over learning, per goal (Mask D).
+"Wildtype D example learned signal Out" / "... learned adjacency Out"
+                                           : endotaxis learned signal / adjacency over learning (Mask D, Out goal).
 See docs/data_contracts.md §12 for shapes/units and the consuming plot scripts.
 
 Run (m_maze env, from scripts/, repo on PYTHONPATH):
@@ -56,11 +54,6 @@ def main():
     print("Learning Mask A")
 
     example_id = config.MASK_A_EXAMPLE_ID
-    # The Mask-A example animals are chosen by a seeded np.random.choice in
-    # gen_wildtype_two_day_data.py, so which animal this is cannot be recomputed here --
-    # but it is recorded in that script's exported manifest. Read the identity from the
-    # manifest and reload the live Session from the DataLoader, rather than unpickling a
-    # Session out of the figure cache (R8).
     a_manifest = figure_data_dict["Mask A example manifest"]
     a_row = a_manifest[a_manifest.example == example_id].iloc[0]
     a_session = data[a_row.animal_name][int(a_row.session_idx)]
@@ -69,7 +62,7 @@ def main():
     # flatten nested list
     a_corridor_seq = np.concatenate(a_corridor_seq)
     utils.save_modular_data("Wildtype A example corridor seq", a_corridor_seq, save_dir, overwrite=overwrite)
-    ga, th, endotaxis_alpha, de = config.ENDOTAXIS_LEARNING_PARAMETERS # gain, threshold, endotaxis_alpha (learning rate), decay (C2)
+    ga, th, endotaxis_alpha, de = config.ENDOTAXIS_LEARNING_PARAMETERS # gain, threshold, endotaxis_alpha (learning rate), decay
     a_adjcency_matrix = np.eye(10, k=-1) + np.eye(10, k=1) # adjacency matrix only for corridors
     Nsa, Msa, Gsa = endotaxis.Learn_Mouse_tr(a_adjcency_matrix, a_corridor_seq, ga, th, endotaxis_alpha, de, bi=True,
                                               goal=config.ENDOTAXIS_MASK_A_GOAL_CORRIDOR)
@@ -81,17 +74,16 @@ def main():
     utils.save_modular_data("Wildtype A example learned signal Out", Ssa, save_dir, overwrite=overwrite)
 
     # === Endotaxis model on Mask D (example animal, Out and Home goals) ===
-    # Order corridors for plotting, then run the endotaxis model on the example
-    # animal's first-journey corridor sequence for both the Out and Home goals;
-    # save the corridor ordering, shortest path, and the learned signal/adjacency
-    # matrices (reordered for the heatmap figure).
     print("Learning Mask D")
     d_example_id = config.MASK_D_EXAMPLE_ID
-    # use the example session from main figure (plot_d_motif). The Mask-D examples are the
-    # last three wildtype Day-1 sessions -- a deterministic selection -- so this
-    # reproduces gen_wildtype_d_data.py exactly without reading its cache (R8).
+    # Use the example session from the main figure (plot_d_motif). Resolved by nickname,
+    # exactly as gen_wildtype_d_data.py exports it: the `[-3:]` slice this used to take is
+    # positional over a cohort that grows with each recovered recording, so the two
+    # producers would have silently disagreed about which mouse `example 1` is.
     wildtype_d_sessions = utils.get_wildtype_d_sessions(data, mdf)
-    example_session = wildtype_d_sessions[-3:][d_example_id]
+    d_example_rows = utils.pin_example_rows([s.name for s in wildtype_d_sessions],
+                                            config.MASK_D_EXAMPLE_ANIMALS, "Mask D")
+    example_session = wildtype_d_sessions[d_example_rows[d_example_id]]
     example_slice = example_session.slice_by_traverse_idx(None, 1) # get the first two journeys
     corridor_seq = endotaxis.extract_corridor_seq(example_slice)
 
@@ -100,32 +92,22 @@ def main():
     order_operator = np.argsort(corridor_index_order) # use this order operator to sort the results
     utils.save_modular_data("Wildtype D endotaxis corridor order", (corridor_index_order, order_operator), save_dir, overwrite=overwrite)
 
-    # Per-session/per-slice corridor transition matrices for the bottleneck-transition
-    # figure, restricted+reordered to the outskirt-removed display corridor order so they
-    # share the endotaxis schematic's index space (consumed by plot_d_full / plot_d_supp).
     d_transition_matrices = utils.get_d_transition_matrices(
         wildtype_d_sessions, size=50, corridor_order=maskd_special_params.plot_corridor_order)
     utils.save_modular_data("Wildtype D corridor transition matrices", d_transition_matrices, save_dir, overwrite=overwrite)
-    # Off-shortest-path within-biclique transitions (3x3x2 per biclique): all direction
-    # transitions between the off-path corridors of each biclique's two groups, keyed by raw
-    # (start, end) corridor pairs (consumed downstream as a quantitative off-path companion).
+    # Off-shortest-path within-biclique choice ratios (3x3x2 per biclique).  Only the
+    # normalized form is cached: the panel reads choice ratios, and the raw transition
+    # counts it would be derived from are already in "Wildtype D corridor transition
+    # matrices".
     for biclique_name, biclique_groups in [("biclique 1", maskd_special_params.biclique_1_groups),
                                            ("biclique 2", maskd_special_params.biclique_2_groups)]:
-        offpath_transitions = utils.select_biclique_offpath_transitions(
-            d_transition_matrices, biclique_groups,
-            maskd_special_params.shortest_path_corridor_indices, maskd_special_params.plot_corridor_order)
-        utils.save_modular_data(f"Wildtype D {biclique_name} offpath transitions",
-                                offpath_transitions, save_dir, overwrite=overwrite)
-        # Choice ratios: same transitions normalized over the 4 possible choices from each
-        # start node (its opposite biclique group, including the shortest-path arm).
+        # Choice ratios: transitions normalized over the 4 possible choices from each
         offpath_choice_ratios = utils.select_biclique_offpath_transitions(
             d_transition_matrices, biclique_groups,
             maskd_special_params.shortest_path_corridor_indices, maskd_special_params.plot_corridor_order,
             normalize=True)
         utils.save_modular_data(f"Wildtype D {biclique_name} offpath choice ratios",
                                 offpath_choice_ratios, save_dir, overwrite=overwrite)
-    shortest_path = endotaxis.remove_out_skirt(maskd_special_params.shortest_path_corridor_indices)
-    utils.save_modular_data("Wildtype D shortest path ordered", order_operator[shortest_path], save_dir, overwrite=overwrite)
     utils.save_modular_data("Wildtype D example corridor seq", order_operator[corridor_seq], save_dir, overwrite=overwrite)
     mask_d_wo_skirt = data.masks["D"].remove_outskirts()
     # Static reduced corridor adjacency in display order — backdrop graph for the
@@ -135,7 +117,9 @@ def main():
     home_corr = config.ENDOTAXIS_MASK_D_HOME_CORRIDOR # when outskirt is removed
     goal_corr = config.ENDOTAXIS_MASK_D_OUT_CORRIDOR
     # learn
-    for goal_name, learning_goals in zip(["Out", "Home"], [[home_corr,goal_corr],[goal_corr,home_corr]]):
+    # Only the Out-goal walk is plotted (fig:d_supp).  The Home-goal walk was the mirror
+    # condition; running it doubled this script's endotaxis simulation for no figure.
+    for goal_name, learning_goals in zip(["Out"], [[home_corr, goal_corr]]):
         start, goal = learning_goals
         Ns, Ms, Gs = endotaxis.Learn_Mouse_tr(mask_d_wo_skirt.corridors_adj_mat, corridor_seq, ga, th, endotaxis_alpha, de, bi=True,
                                               goal=goal)

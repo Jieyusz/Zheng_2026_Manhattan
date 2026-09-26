@@ -1,16 +1,18 @@
 import numpy as np
-from manhattan_maze import plot_utils, utils
+from manhattan_maze import plot_utils, random_walk, utils
 import matplotlib.pyplot as plt
 from matplotlib.legend_handler import HandlerTuple
 from matplotlib import patches as mpatches
 import config
-config.set_plot_style()  # apply manuscript matplotlib style (R6)
+config.set_plot_style()  # apply manuscript matplotlib style
 
 figure_data_dict = utils.load_all_figure_data()
 save_path = config.parse_save_path()
 fig_width = 5
 fig_height = 6.3
 example_id = config.MASK_A_EXAMPLE_ID
+# Per-mouse colours for the three example animals
+example_colors = [plt.cm.Dark2(i) for i in config.EXAMPLE_PALETTE_DARK2]
 
 # Plot the figure
 FIG = plt.figure(layout="constrained", figsize=(fig_width, fig_height))
@@ -39,10 +41,6 @@ ax_c = plot_utils.plot_schematic_path_graph(ax_c, plot_shortest_path=True, path_
 ax_c2 = FIG.add_subplot(gs00[3])
 plot_utils.plot_tile_path_graph(ax_c2, holes_list=mask.holes_list, tile_width=0.8, plot_HO=True)
 # Row 2: reward interval raster
-# The example sessions are held as flat per-bout/per-tile tables (R8): "bout meta" has
-# one row per bout (durations, traverse index, reward flags), "bout steps"/"tile steps"
-# the per-step paths, and "manifest" the session scalars. Every bout of every example is
-# exported, so the panels below are row selections rather than separate caches.
 example_meta = figure_data_dict["Mask A example bout meta"]
 example_steps = figure_data_dict["Mask A example bout steps"]
 example_tiles = figure_data_dict["Mask A example tile steps"]
@@ -52,13 +50,13 @@ gs10 = gs0[1].subgridspec(1,1)
 ax_d = FIG.add_subplot(gs10[0])
 plot_utils.plot_example_rasters_from_data(
     ax_d, [example_meta[example_meta.example == k] for k in example_manifest["example"]],
-    cmap=plt.cm.tab10, y_increment=0.13, markersize=config.MS_AREA_RASTER)
+    cmap=example_colors, y_increment=0.13, markersize=config.MS_AREA_RASTER)
+# Name the rows by genotype, matching the raster in plot_ac_rapid.py ("Acortical 1/2",
+# "Wildtype 1") -- these are the same three BL6J animals the paper calls wildtype, and
+# "Wildtype 1" is the animal panels E and F follow.
+ax_d.set_yticklabels([f"Wildtype {i + 1}" for i in range(len(example_manifest))])
 ax_d.set_xlim(right=6300)
 # Box the example segment (shown in panel E) on the example animal's raster row.
-# The raster x-axis is cumulative in-maze time (sleep-thresholded bout durations),
-# so the box must end at the segment's in-maze duration -- not a fixed wall-clock
-# width. The segment starts at bout 0, so the cumulative duration already recorded at
-# its last bout is the right edge in the raster's own time base.
 example_rows = example_meta[example_meta.example == example_id]
 segment_meta = example_rows[example_rows.bout_idx < config.MASK_A_SEGMENT_BOUTS]
 box_end_s = segment_meta["cum_duration_s"].iloc[-1]
@@ -71,14 +69,12 @@ gs00 = gs0[2].subgridspec(1, 1)
 ax_e = FIG.add_subplot(gs00[0])
 segment_tiles = example_tiles[(example_tiles.example == example_id)
                              & (example_tiles.bout_idx < config.MASK_A_SEGMENT_BOUTS)]
-# Session.slice() takes its first_frame from the first bout's first tile, not from the
-# parent session, so the segment's clock starts there rather than at the session start.
 segment_ref_frame = segment_tiles["in_frame"].iloc[0]
 example_fps = example_manifest.loc[example_manifest.example == example_id, "fps"].iloc[0]
 plot_utils.plot_tile_distance(
     ax_e, utils.derive_tile_distance_table(segment_tiles, segment_meta, example_fps,
                                           segment_ref_frame),
-    reward_color=plt.cm.tab10(example_id)) # plot distance over time for the example session
+    reward_color=example_colors[example_id]) # plot distance over time for the example session
 plot_utils.set_distance_plot_yaxis(ax_e, mask) # set y-axis for distance plot
 ax_e.set_xlim(left=0)
 
@@ -91,10 +87,10 @@ for ax, tr_idx in zip(axes_f[1:], config.EXAMPLE_TRAVERSE_INDICES):
                             & (example_steps.bout_idx == bout_row.bout_idx)]
     plot_utils.plot_bout_path(ax, utils.derive_bout_path_table(path_df, bout_row), mask,
                               plot_colorbar=False, plot_duration=True, plot_symbol=True,
-                              linewidth=config.LW_EMPHASIS, marker_color=plt.cm.tab10(example_id), title="")
+                              marker_color=example_colors[example_id], title="")
     plot_utils.add_panel_title(ax, f"{utils.to_traverse_number(tr_idx)}")
 plot_utils.plot_illustrative_cbar(axes_f[0], aspect=20)
-axes_f[1].text(-0.1, 1.01, "Traverse #", ha="left", va="bottom", fontsize=plot_utils.TICK_SIZE, transform=axes_f[1].transAxes)
+axes_f[1].text(-0.1, 1.05, "Traverse #", ha="left", va="bottom", fontsize=plot_utils.TICK_SIZE, transform=axes_f[1].transAxes)
 
 # Row 5: duration and errors vs. tile and corridor in Mask A
 gs30 = gs0[4].subgridspec(1, 2, width_ratios=[1.1, 1],)
@@ -112,22 +108,20 @@ plot_utils.plot_phase_lines(ax_g, [2.5, 22.5], color=scatter_colors[0])
 e_out, e_home, _, _ = plot_utils.plot_array_data(ax_g2, figure_data_dict["Wildtype A turn error rate"], stats_type="mean",
                                                  scatter_colors=[scatter_colors[1]], markersize=config.MS_AREA_DEFAULT,
                                                  line_color=scatter_colors[1], plot_shade=True, connect_scatters=True, shade_alpha=1,
-                                                 xlabel="Traverse #", ylabel="Turn error rate", ylim=0.5)
+                                                 xlabel="Traverse #", ylabel="Turn error rate", ylim=config.ERROR_RATE_YLIM)
+chance_g = plot_utils.plot_chance_line(ax_g2, config.TURN_ERROR_CHANCE, color=scatter_colors[1])
 # format axes color
 plot_utils.format_yaxis_color(ax_g, scatter_colors[0])
 plot_utils.format_yaxis_color(ax_g2, scatter_colors[1], spine_loc="right")
-ax_g.legend(handles=[(d_out, e_out), (d_home, e_home)],
-          labels=["Outbound", "Homebound"], handler_map={tuple: HandlerTuple(ndivide=None)},
+ax_g2.legend(handles=[(d_out, e_out), (d_home, e_home), chance_g],
+          labels=["Outbound", "Homebound", "Random"], handler_map={tuple: HandlerTuple(ndivide=None)},
           loc="upper right", bbox_to_anchor=(1, 1), fontsize=plot_utils.TICK_SIZE)
 
-# panel H: corridor and tile error RATES -- the per-step fraction of moves that fail to
-# progress toward the goal (same >=0 definition as the error_propagation corridor rate; chance
-# ~0.5). Both are bounded [0,1], so they share ONE axis with a dashed 0.5 chance line, replacing
-# the old broken/twin count axes. Corridor = grey, tile = red; outbound (^) / homebound (v).
+# panel H: corridor and tile error RATES
 ax_h = FIG.add_subplot(gs30[1])
 c_out, c_home, _, _ = plot_utils.plot_array_data(ax_h, figure_data_dict["Wildtype A Corridor error rate array"], stats_type="mean",
                                                  scatter_colors=[scatter_colors[0]], line_color=scatter_colors[0], plot_shade=True, connect_scatters=True, markersize=config.MS_AREA_DEFAULT,
-                                                 ylabel="Error rate", ylim=0.5, xlabel="Traverse #")
+                                                 ylabel="Error rate", ylim=config.ERROR_RATE_YLIM, xlabel="Traverse #")
 t_out, t_home, _, _ = plot_utils.plot_array_data(ax_h, figure_data_dict["Wildtype A tile error rate array"], stats_type="mean",
                                                  scatter_colors=[scatter_colors[1]], line_color=scatter_colors[1], plot_shade=True, connect_scatters=True, markersize=config.MS_AREA_DEFAULT,
                                                  xlabel="Traverse #", ylabel="Graph error rate")
@@ -136,7 +130,10 @@ plot_utils.plot_phase_lines(ax_h, [2.5, 22.5])
 ax_h.legend(handles=[(c_out, c_home), (t_out, t_home)], labels=["Corridor", "Tile"],
             handler_map={tuple: HandlerTuple(ndivide=None)}, loc="upper right",
             fontsize=plot_utils.TICK_SIZE)
-# ToDO: add dash line of coresponding color for chance level for graph error rate (0.44 for corridor, for example). Apply this convention to all graph error rate. Turn error rate null is 0.5. also mark that. The random/dashed line should not appear in legend, but should be noted in caption.
+# Memoryless-walker null per metric, in the series colour (corridor 0.44, tile 0.50).
+for _unit, _color in (("corridor", scatter_colors[0]), ("tile", scatter_colors[1])):
+    plot_utils.plot_chance_line(ax_h, random_walk.walker_error_rate(mask, unit=_unit),
+                                color=_color)
 # Format labels
 plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.22, 0.99), (0.45, 0.99),
                                    (0.01, 0.81), (0.01, 0.63), (0.01, 0.42), (0.01, 0.23), (0.55, 0.23)])

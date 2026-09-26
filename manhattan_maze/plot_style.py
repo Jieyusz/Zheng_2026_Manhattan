@@ -13,76 +13,22 @@ from matplotlib.ticker import MaxNLocator
 from matplotlib.transforms import ScaledTranslation
 from manhattan_maze.plot_constants import (FONT_SIZE, LABEL_SIZE, LW_DATA, LW_HAIRLINE,
                                             MS_AREA_LARGE, MS_PT_SMALL, TICK_SIZE, TITLE_PAD,
-                                            Z_REFERENCE)
-from manhattan_maze.plot_utils import bout_type_color_dict
+                                            Z_DATA, Z_REFERENCE, Z_SHADE)
+from manhattan_maze.plot_constants import bout_type_color_dict
+from manhattan_maze.plot_utils import oh_marker_kwargs
 
-__all__ = ['set_style', 'draw_vertical_parallelogram', 'draw_rhombus', 'draw_ellipse', 'draw_arrow', 'add_direction_arrows', 'set_distance_plot_yaxis', 'format_xs_ys', 'plot_illustrative_cbar', 'plot_phase_lines', 'set_corridor_steps_axis', 'add_lines_to_matrix_plot', 'add_squares_to_matrix_plot', 'add_symbol_for_p_value', 'add_signficance_bracket', 'format_yaxis_color', 'add_letter_labels', 'add_panel_title', 'get_legend_objects_as_dict', 'distance_reward_marker', 'session_distance_plot_label', 'axis_format_with_color', 'create_legend_for_double_axes', 'gap_to_str', 'color_bouts_from_indices', 'get_normalized_color_seq', 'format_value_str']
+__all__ = ['set_style', 'draw_vertical_parallelogram', 'draw_rhombus', 'draw_ellipse', 'draw_arrow', 'add_direction_arrows', 'set_distance_plot_yaxis', 'format_xs_ys', 'plot_illustrative_cbar', 'plot_phase_lines', 'plot_chance_line', 'add_symbol_for_p_value', 'add_signficance_bracket', 'format_yaxis_color', 'add_letter_labels', 'add_panel_title', 'add_floating_panel_title', 'get_legend_objects_as_dict', 'distance_reward_marker', 'session_distance_plot_label', 'create_legend_for_double_axes', 'gap_to_str', 'color_bouts_from_indices', 'get_normalized_color_seq', 'format_value_str']
 
 def set_style():
     """
     Apply the manuscript-wide matplotlib style to the global ``rcParams``.
-
-    Sets sans-serif (Arial) annotation, Computer-Modern maths, 300 dpi, and the
-    module font sizes (``FONT_SIZE`` / ``TICK_SIZE``).  Call this once at the top
-    of any figure-producing script before plotting.
-
-    Typography, and why it is split this way
-    ----------------------------------------
-    *Annotation* -- axis labels, tick numbers, legends, panel letters, in-panel
-    text -- is sans-serif, on reviewer request, because it is easier to read at
-    small size: Liberation Sans has a 22.5% larger x-height than ``cmr10`` at the
-    same point size and the same advance width to within 0.2%, so the legibility
-    is gained without widening anything (measured page-size change across all
-    figures: -0.11% to 0.00%).
-
-    *Mathematics* stays Computer Modern.  ``mathtext.fontset`` is deliberately
-    left at ``'cm'`` rather than switched to a sans fontset, so every ``$...$``
-    symbol -- Latin and Greek alike -- is unchanged, and matches the
-    Computer-Modern inline maths of ``main.tex``.  Rebuilding the maths font
-    instead (``mathtext.fontset='custom'`` with ``mathtext.it='cmmi10'``) looks
-    equivalent but is not: ``cmmi10.ttf`` carries a 148-entry legacy TeX cmap with
-    no Unicode entries for Greek, so ``\\delta`` and friends silently fall through
-    to a substitute italic while ``D`` and ``E`` do not.
-
-    Notes
-    -----
-    ``axes.formatter.use_mathtext`` is what routes numeric tick labels through the
-    maths font, so it must be off for tick digits to pick up the sans family.  That
-    is safe here only because no figure uses a log axis or scientific-notation
-    offset -- log formatters emit mathtext regardless of this flag.  Re-enable it
-    and tick digits revert to serif.
-
-    ``axes.unicode_minus`` is now True.  It was False as a ``cmr10`` workaround
-    (cmr10 has no U+2212); with mathtext off the minus sign would otherwise
-    degrade to an ASCII hyphen.
-
-    These settings were previously applied at import time, which mutated global
-    matplotlib state as a side effect of ``import plot_utils`` (R6).  They now
-    live here so that importing the module is side-effect-free; scripts opt in
-    explicitly via ``plot_utils.set_style()``.
     """
-    # matplotlib's bundled Computer Modern faces (cmr10, cmmi10, cmsy10, cmex10) carry
-    # head.created == head.modified == 0. fontTools reads that as a pre-1970 date, 'corrects'
-    # it, and logs two lines about it for every font of every savefig -- 42 lines across the
-    # figure set. The correction is right and the embedded font is fine, so this is pure
-    # noise, but it buries real output. It reaches us because the two settings below pull
-    # every $...$ glyph out of those faces and subset them through fontTools on PDF save.
-    # Note this is a logging record, not a warnings warning: -W / PYTHONWARNINGS filters do
-    # nothing to it, and it is never deduplicated.
     logging.getLogger("fontTools").setLevel(logging.ERROR)
     mpl.rcParams['mathtext.fontset'] = 'cm'      # maths untouched; see docstring
     mpl.rcParams['font.family'] = 'sans-serif'
-    # Ordered fallback chain: only the first entry that resolves is ever embedded.
-    # All four share Arial metrics (Arial clones Helvetica, Nimbus clones Helvetica;
-    # Liberation Sans is Arial-metric), so any substitution among them is layout-safe.
-    # DejaVu Sans is deliberately absent: it is 13% wider, and matplotlib already falls
-    # back to it when nothing resolves *with a findfont warning* -- listing it would
-    # silence that warning and quietly rescale every label.
     mpl.rcParams['font.sans-serif'] = ['Arial', 'Helvetica', 'Liberation Sans', 'Nimbus Sans']
     mpl.rcParams['axes.formatter.use_mathtext'] = False
     mpl.rcParams['axes.unicode_minus'] = True
-    # Default 3 embeds each glyph as a procedural drawing; Type 42 subsets are compact
-    # and are what journal production systems expect.
     mpl.rcParams['pdf.fonttype'] = 42
     mpl.rcParams['ps.fonttype'] = 42
     mpl.rcParams['axes.grid'] = False
@@ -94,14 +40,17 @@ def set_style():
     mpl.rcParams['ytick.labelsize'] = TICK_SIZE
     mpl.rcParams['axes.labelsize'] = FONT_SIZE
     mpl.rcParams['legend.fontsize'] = TICK_SIZE
-    # Spine / tick geometry. Matplotlib defaults these to 0.8, which left the axis frame
-    # heavier than the 0.5 hairline most data and reference lines are drawn at; pin them to
-    # the same tier so the frame stops out-weighing the data it frames.
     mpl.rcParams['axes.linewidth'] = LW_HAIRLINE
     mpl.rcParams['xtick.major.width'] = LW_HAIRLINE
     mpl.rcParams['ytick.major.width'] = LW_HAIRLINE
     mpl.rcParams['xtick.minor.width'] = LW_HAIRLINE
     mpl.rcParams['ytick.minor.width'] = LW_HAIRLINE
+    # The rest of the width-bearing rcParams.
+    mpl.rcParams['lines.linewidth'] = LW_DATA
+    mpl.rcParams['patch.linewidth'] = LW_HAIRLINE
+    mpl.rcParams['lines.markeredgewidth'] = LW_HAIRLINE
+    for _boxplot_key in ('boxprops', 'medianprops', 'whiskerprops', 'capprops', 'flierprops'):
+        mpl.rcParams[f'boxplot.{_boxplot_key}.linewidth'] = LW_HAIRLINE
 
 
 def draw_vertical_parallelogram(ax, x,y, l, w, h, color, fill=True, alpha=1, **kwargs):
@@ -180,9 +129,8 @@ def add_direction_arrows(ax, H_circle_x, V_circle_x,y_scale, n_nodes, radius, ou
     ax.text(V_circle_x + y_scale, y_scale, s="O", fontsize=TICK_SIZE, color=top_color, horizontalalignment="center")
 
 
-def set_distance_plot_yaxis(ax, mask, top=None):
-    if top is None:
-        top = mask.tiles_shortest_distances[mask.home_tile, mask.out_tile] + 1 # move the upper limit a bit to show the entire path
+def set_distance_plot_yaxis(ax, mask):
+    top = mask.tiles_shortest_distances[mask.home_tile, mask.out_tile] + 1 # move the upper limit a bit to show the entire path
     ax.set_ylim(bottom=0, top=top)
     ax.set_yticks([0, 15, 30, mask.tiles_shortest_distances[mask.home_tile, mask.out_tile]])
     ax.set_yticklabels(["Home", "15", "30", "Out"])
@@ -193,8 +141,6 @@ def set_distance_plot_yaxis(ax, mask, top=None):
 
 def format_xs_ys(ax, xs, ylim=None, xlabel="Reward #", ylabel="Interval (s)"):
 
-    # if xticks is None:
-    #     xticks = np.arange(1, len(xs) + 1, 5)
     # format x axis
     ax.set_xlim(xs[0]-0.5, xs[-1]+0.5)
     # also set the major tics only at the integers
@@ -241,37 +187,28 @@ def plot_phase_lines(ax, phases=[], color="black", linewidth=LW_HAIRLINE, zorder
         ax.axvline(phase, color=color, linestyle="--", linewidth=linewidth, zorder=zorder, **kwargs)
 
 
-def set_corridor_steps_axis(ax, n_corridors):
+def plot_chance_line(ax, level, color="black", linewidth=LW_HAIRLINE, zorder=Z_REFERENCE,
+                     label=None, **kwargs):
     '''
-    Formating the x axis for the corridor steps
-    :param ax:
-    :return:
+    Plot the horizontal dashed line marking a metric's chance/null level.
+
+    The horizontal counterpart of :func:`plot_phase_lines`, on the ``LW_HAIRLINE`` /
+    ``Z_REFERENCE`` tiers that plot_constants reserves for reference lines.
+
+    :param ax: figure ax
+    :param level: y value of the null. For a graph error rate use
+        ``random_walk.walker_error_rate(mask, unit=...)``; turn error rate is 0.5.
+    :param color: pass the series colour only when one axes carries metrics with
+        *different* nulls; otherwise black, since equal nulls would coincide.
+    :param label: None by default, so the line stays out of ``ax.legend()``. Pass the
+        returned handle to ``legend(handles=...)`` to include it.
+    :return: the Line2D.
     '''
-    ax.set_xlabel("New corridors")
-    ax.set_xlim(left=0.5, right=n_corridors+0.5) # for aesthetics
-    ax.set_xticks(np.arange(1, n_corridors+1, 2))
-    ax.set_xticklabels(np.arange(1, n_corridors+1, 2), )
-    ax.set_ylabel("Steps")
-
-    ax.set_ylim(bottom=0)
+    return ax.axhline(level, color=color, linestyle="--", linewidth=linewidth,
+                      zorder=zorder, label=label, **kwargs)
 
 
-def add_lines_to_matrix_plot(ax, coordinates=None, color="white", linestyle="--",
-                             linewidth=LW_HAIRLINE, **kwargs):
-    # add lines to matrix plot to segment the corridors (biclique 1, bottleneck, biclique 2, goal)
-    # The body used to hard-code color="white"/linewidth=0.5/linestyle="--", silently ignoring
-    # all three arguments; it now honours them (same defaults, so no figure changes).
-    if coordinates is None:
-        coordinates = [8, 9, 17] # default for the Mask D
-    for i in coordinates:
-        ax.axvline(x=i-0.5, color=color, linestyle=linestyle, linewidth=linewidth, **kwargs)
-        ax.axhline(y=i-0.5, color=color, linestyle=linestyle, linewidth=linewidth, **kwargs)
 
-
-def add_squares_to_matrix_plot(ax, xy_coordinates, color="red", linewidth=LW_DATA, **kwargs):
-    # add squares to matrix plot to the shortest path
-    for x, y in xy_coordinates:
-        ax.add_patch(mpatches.Rectangle((x-0.5, y-0.5), 1, 1, facecolor="none", edgecolor=color, linewidth=linewidth, **kwargs))
 
 
 def add_symbol_for_p_value(ax, p, loc, marker_type="*", color="black", markersize=MS_PT_SMALL, fontsize=TICK_SIZE, plot_ns=False, loc_type="axis", **kwargs):
@@ -311,11 +248,6 @@ def add_symbol_for_p_value(ax, p, loc, marker_type="*", color="black", markersiz
             marker_str = "*"
         else:
             marker_str = "ns"
-        # Asterisk glyphs sit near the top of their font cell, so anchoring the cell
-        # center on the bracket line ("center") places the visible star just above and
-        # close to the line. "ns" letters fill the lower/middle of the cell, so anchor
-        # the box bottom ("bottom") to sit cleanly just above the line. Both are
-        # font/axis-relative (no ylim math), robust to ylim changes.
         va_loc = "bottom" if marker_str == "ns" else "center"
         ax.text(loc[0], loc[1], s=marker_str, fontsize=fontsize, color=color, ha="center", va=va_loc, transform=transform, **kwargs)
     elif p < 0.05: # just add a single marker
@@ -324,7 +256,7 @@ def add_symbol_for_p_value(ax, p, loc, marker_type="*", color="black", markersiz
         ax.text(loc[0], loc[1], s="ns", fontsize=fontsize, color=color, ha="center", va="center", transform=transform, **kwargs)
 
 
-def add_signficance_bracket(ax, loc1, loc2, p_value, color="black", linewidth=LW_HAIRLINE, fontsize=TICK_SIZE, plot_ns=False, loc_type="axis", **kwargs):
+def add_signficance_bracket(ax, loc1, loc2, p_value, color="black", fontsize=TICK_SIZE, plot_ns=False, loc_type="axis", **kwargs):
     """
     Add a significance bracket between two locations
     :param ax:
@@ -356,7 +288,8 @@ def add_signficance_bracket(ax, loc1, loc2, p_value, color="black", linewidth=LW
     if loc1[0] == loc2[0]: # if the x values are the same raise warning
         raise Warning(f"loc1 {loc1} and loc2 {loc2} have the same x value. The bracket will be vertical")
 
-    ax.plot([loc1[0], loc2[0]], [loc1[1], loc2[1]], color=color, linewidth=linewidth, zorder=5, transform=transform)
+    ax.plot([loc1[0], loc2[0]], [loc1[1], loc2[1]], color=color, linewidth=LW_HAIRLINE,
+            zorder=Z_DATA, transform=transform)
     # add the p-value symbol
     add_symbol_for_p_value(ax, p_value, loc=((loc1[0]+loc2[0])/2, loc1[1]), color=color, fontsize=fontsize, plot_ns=plot_ns,
                            loc_type=loc_type, **kwargs)
@@ -394,23 +327,6 @@ def add_panel_title(ax, text, pad=TITLE_PAD, fontsize=FONT_SIZE, anchor=1.0, **k
     The house replacement for ``ax.set_title``.  Every panel heading in the manuscript
     figures goes through here so that the gap between the text and the top of the panel is
     the same everywhere.
-
-    Why points, not an axes fraction
-    --------------------------------
-    ``ax.text(0.5, 1.15, ...)`` offsets by 15% of the *panel height*, so the identical line
-    of code yields a large gap over a tall panel and a small one over a short one; these
-    figures mix panels that differ four-fold in height on a single page.  Composing a
-    ``ScaledTranslation`` (inches, via ``dpi_scale_trans``) onto ``ax.transAxes`` instead
-    pins the gap to ``pad`` points regardless of panel geometry or ``fontsize``.
-
-    Relationship to constrained layout
-    ----------------------------------
-    The returned ``Text`` is a child of the axes, so ``Axes.get_tightbbox`` picks it up and
-    constrained layout reserves room for it, multi-line headings included -- ``set_title``
-    is *not* required for that.  What ``set_title`` does buy is a pad that cannot feed back
-    into the layout solver, and the points-based offset here has that property too: an
-    axes-fraction offset shrinks as the solver shrinks the axes to accommodate it.
-
     Parameters
     ----------
     ax : matplotlib.axes.Axes
@@ -419,14 +335,9 @@ def add_panel_title(ax, text, pad=TITLE_PAD, fontsize=FONT_SIZE, anchor=1.0, **k
     pad : float
         Gap in points between ``anchor`` and the heading's text box.
     anchor : float
-        Axes fraction the gap is measured from; ``1.0`` (default) is the top spine.  Raise
-        it for a panel that already draws something above its spine, so the heading clears
-        that instead of colliding with it -- the parameter-comparison panels pass
-        ``anchor=PARAM_ANNOTATION_Y`` to sit above their value/CI band.  The *gap* stays
-        ``pad`` either way; only what it is measured from changes.
+        Axes fraction the gap is measured from; ``1.0`` (default) is the top spine.
     fontsize : float
-        Defaults to ``FONT_SIZE``; small sub-panel grids pass ``TICK_SIZE``.  The gap is
-        unaffected either way, being measured from the text box rather than the glyphs.
+        Defaults to ``FONT_SIZE``; small sub-panel grids pass ``TICK_SIZE``.  T
     **kwargs
         Forwarded to ``ax.text`` (``color``, ``fontweight``, ...).
 
@@ -437,6 +348,36 @@ def add_panel_title(ax, text, pad=TITLE_PAD, fontsize=FONT_SIZE, anchor=1.0, **k
     offset = ScaledTranslation(0, pad / 72, ax.figure.dpi_scale_trans)
     return ax.text(0.5, anchor, text, transform=ax.transAxes + offset,
                    ha="center", va="bottom", fontsize=fontsize, **kwargs)
+
+
+def add_floating_panel_title(fig, ax, text, fontsize=FONT_SIZE,
+                             anchor=1.0, **kwargs):
+    """
+    As :func:`add_panel_title`, but parented to the FIGURE so the layout solver never
+    sees it.
+
+    Use :func:`add_panel_title` by default.  Reach for this one only when a heading is
+    wider than the panel it sits over.
+
+    Parameters
+    ----------
+    fig : matplotlib.figure.Figure
+        Parent of the returned text; must already have been drawn.
+    ax : matplotlib.axes.Axes
+        Panel the heading is centred over and measured from.  Only its position is used.
+    text, pad, fontsize, anchor, **kwargs
+        As :func:`add_panel_title`; the geometry is identical, so the two helpers are
+        visually interchangeable and ``tests/test_panel_title.py`` asserts the same
+        ``TITLE_PAD`` gap for both.
+
+    Returns
+    -------
+    matplotlib.text.Text
+    """
+    offset = ScaledTranslation(0, TITLE_PAD / 72, fig.dpi_scale_trans)
+    x, y = (ax.transAxes + offset).transform((0.5, anchor))
+    x, y = fig.transFigure.inverted().transform((x, y))
+    return fig.text(x, y, text, ha="center", va="bottom", fontsize=fontsize, **kwargs)
 
 
 def get_legend_objects_as_dict(ax, sort=True):
@@ -456,10 +397,11 @@ def get_legend_objects_as_dict(ax, sort=True):
 def distance_reward_marker(ax, b_type, t_end, distance_seq, color):
     """Helper to handle the scatter logic."""
     if b_type == "H-O":
-        ax.scatter(t_end, distance_seq[-1]-1, marker="^", s=MS_AREA_LARGE, color=color, label="Out")
+        ax.scatter(t_end, distance_seq[-1]-1, s=MS_AREA_LARGE, label="Out",
+                   **oh_marker_kwargs("outbound", color))
     elif b_type == "O-H":
-        ax.scatter(t_end, distance_seq[-1]+1, marker="v", s=MS_AREA_LARGE, color="white",
-                   edgecolor=color, label="Home")
+        ax.scatter(t_end, distance_seq[-1]+1, s=MS_AREA_LARGE, label="Home",
+                   **oh_marker_kwargs("homebound", color))
     else:
         return
 
@@ -476,14 +418,6 @@ def session_distance_plot_label(ax, x_min, x_max):
     ax.set_xlabel("Session time (s)")
 
 
-def axis_format_with_color(ax, color, spine_loc="left"):
-    """
-    Format the axis with the given color for spine, ticks and label
-    """
-    ax.spines[spine_loc].set_color(color)
-    ax.tick_params(axis='y', colors=color)
-    ax.yaxis.label.set_color(color)
-
 
 def create_legend_for_double_axes(ax, ax2, **kwargs):
     by_label1 = get_legend_objects_as_dict(ax, sort=True)
@@ -499,10 +433,6 @@ def create_legend_for_double_axes(ax, ax2, **kwargs):
         ul_handles = [h for h, l in zip(handles, labels) if l == ul]
         final_handles.append(tuple(ul_handles))
     legend = ax.legend(final_handles, unique_labels, fontsize=TICK_SIZE, **kwargs)
-    # A legend key has to stay readable however faint the data it stands for. Matplotlib
-    # copies the source artist's alpha into the key, so de-emphasised data (e.g. the faded
-    # per-traverse markers in plot_individual_memory) would wash out the key too.
-    # ``legend_handles`` are the legend's own copies, so this does not touch the plotted data.
     for handle in legend.legend_handles:
         if handle is not None:
             handle.set_alpha(1.0)
@@ -512,6 +442,7 @@ def create_legend_for_double_axes(ax, ax2, **kwargs):
 def gap_to_str(gap):
     """
     Convert a day range tuple to a string representation.
+
     :param gap: tuple of (start_day, end_day)
     :return: string representation of the day range
     """
@@ -520,20 +451,10 @@ def gap_to_str(gap):
     elif gap[0] == gap[1]:
         return "Day 1"
     else:
-        return f"{gap[0]}-{gap[1]-1} days"
+        return f"{gap[0]}–{gap[1]-1}-day gap"
 
 
-def color_bouts_from_indices(
-    ax,
-    h_indices,
-    o_indices,
-
-    *,
-    alpha=0.25,
-    zorder=0,
-    h_first_on_tie=True,
-    bout_color_dict=None,
-):
+def color_bouts_from_indices(ax, h_indices, o_indices):
     """
     Color spans between adjacent index appearances.
 
@@ -543,14 +464,6 @@ def color_bouts_from_indices(
         Axis to draw on.
     h_indices, o_indices : sequence of int/float
         Positions where H and O appear.
-    bout_colors : dict
-        Mapping like {"h-h": "red", "h-o": "orange", "o-h": "blue", "o-o": "green"}.
-    alpha : float
-        Span transparency.
-    zorder : int/float
-        Drawing order for axvspan.
-    h_first_on_tie : bool
-        If an h and o share the same index, choose whether h appears first.
 
     Returns
     -------
@@ -562,10 +475,9 @@ def color_bouts_from_indices(
 
     if not events:
         return []
-    if bout_color_dict is None:
-        bout_color_dict = bout_type_color_dict
-    # Stable tie-breaking for same position
-    tie_rank = {"H": 0, "O": 1} if h_first_on_tie else {"H": 1, "O": 0}
+    bout_color_dict = bout_type_color_dict
+    # Stable tie-breaking for same position: H sorts before O.
+    tie_rank = {"H": 0, "O": 1}
     events.sort(key=lambda t: (t[0], tie_rank[t[1]]))
 
     bout_type_counts = []
@@ -580,7 +492,7 @@ def color_bouts_from_indices(
             bout_type_counts.append(bout_type)
             ax.text(0.5, x0, bout_type, ha="center", va="top", fontsize=FONT_SIZE, color=color)
             bout_change_locs.append((x0, color))
-        p = ax.axhspan(x0, x1, color=color, alpha=alpha, zorder=zorder, linewidth=0)
+        p = ax.axhspan(x0, x1, color=color, alpha=0.25, zorder=Z_SHADE, linewidth=0)
         patches.append(p)
     ax.set_xlim(0, 1)
     return patches, bout_change_locs

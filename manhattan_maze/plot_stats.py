@@ -4,79 +4,27 @@ Split out of plot_utils.py.
 """
 import warnings
 import numpy as np
-import matplotlib.pyplot as plt
 import matplotlib.patheffects as patheffects
-from scipy import stats
-from manhattan_maze.plot_constants import (CAPSIZE, FONT_SIZE, LW_EMPHASIS, LW_HAIRLINE,
+from manhattan_maze.plot_constants import (BOX_SCATTER_BOX_DX, BOX_SCATTER_BOX_WIDTH,
+                                            BOX_SCATTER_JITTER, BOX_SCATTER_SCATTER_DX,
+                                            CAPSIZE, FONT_SIZE, LW_DATA, LW_EMPHASIS, LW_HAIRLINE,
                                             MS_AREA_SMALL, MS_PT_SMALL, PARAM_ANNOTATION_Y,
-                                            TICK_SIZE, Z_REFERENCE)
-from manhattan_maze.plot_utils import add_signficance_bracket, add_symbol_for_p_value, format_value_str, format_xs_ys, gap_to_str, genotype_colors, plot_array_data, plot_box, plot_jittered_scatter
+                                            TICK_SIZE, Z_ANNOTATION, Z_MARKER, Z_REFERENCE)
+from manhattan_maze.plot_constants import genotype_colors, POOLED_SOURCE_STYLES
+from manhattan_maze.plot_utils import add_signficance_bracket, add_symbol_for_p_value, format_value_str, format_xs_ys, gap_to_str, plot_array_data, plot_box, plot_jittered_scatter
 
-__all__ = ['plot_time_series_kruskal_results', 'plot_kruskal_results_at_single_point', 'plot_aggregated_choice_ratios', 'plot_offpath_choice_ratios', 'plot_grouped_memory', 'plot_group_scatter_box_comparison', 'plot_pairwise_results_across_bars', 'plot_late_early_comparison', 'plot_gap_comparison_series', 'get_param_ci', 'annotate_param_estimate', 'plot_param_estimate_with_ci', 'plot_ci_shade', 'plot_ci_ratios']
+__all__ = ['plot_aggregated_choice_ratios', 'plot_offpath_choice_ratios', 'plot_grouped_memory', 'plot_group_scatter_box_comparison', 'plot_pairwise_results_across_bars', 'get_param_ci', 'annotate_param_estimate', 'plot_param_estimate_with_ci', 'plot_ci_shade', 'plot_ci_ratios']
 
-def plot_time_series_kruskal_results(ax, kruskal_result_list, **kwargs):
-    time_range = len(kruskal_result_list)
-    for t in range(time_range):
-        loc = ((t+0.5)/time_range, 0.96)
-        res = kruskal_result_list[t]
-        plot_kruskal_results_at_single_point(ax, res, default_loc=loc, **kwargs)
-
-
-def plot_kruskal_results_at_single_point(ax, kruskal_results, default_loc, default_color="black", colors_dict=None, y_offset=0.03,
-                                         x_offset=0.03, plot_pairwise=True, **marker_kwargs):
-    """
-    Plot the Kruskal results on the ax
-    :param ax:
-    :param kruskal_results: format in the (kruskal_stat, kruskal_p, pairwise_results)
-    pairwise_results: should be none if kruskal_p < 0.05
-    results should be a dataframe with column (group, stats, p_value)
-    :param default_loc: the default location to plot the p_value for kruskal test
-    :param default_color: the default color for the kruskal p_values
-    :param colors_dict: a dictionary of colors for the pairwise results, need to have the same keys as the group names
-    :param y_offset: the y_offset for the y location of the pairwise results
-    """
-    kruskal_stat, kruskal_p, pairwise_results = kruskal_results
-    # plot the kruskal p-value
-    if kruskal_stat is None and pairwise_results is not None: # only one pair of Mannwhitney u test
-        assert len(pairwise_results) == 1, (f"No kruskal stats means this is only Mann Whitney U test, "
-                                            f"but the pairwise result is {pairwise_results}")
-        pairwise_p = pairwise_results.p_value.values[0]
-        add_symbol_for_p_value(ax, pairwise_p, loc=default_loc, color=default_color, **marker_kwargs)
-
-    elif not plot_pairwise:
-        add_symbol_for_p_value(ax, kruskal_p, default_loc, color=default_color, **marker_kwargs)
-    elif pairwise_results is not None and plot_pairwise: # significant pairwise results
-        group_names = pairwise_results.group1.tolist() + pairwise_results.group2.tolist()
-        if colors_dict is None: # significant p-vale
-            colors_dict = {group: plt.cm.tab10(i) for i, group in enumerate(group_names)}
-        else:
-            # check if the colors_dict includes the keys from the group names
-            assert all(group in colors_dict for group in group_names), \
-                f"colors_dict keys {list(colors_dict.keys())} do not match the group names {group_names}"
-
-        # plot the significant pairwise values
-        groups_to_plot = pairwise_results[pairwise_results.p_value< 0.05]
-        for k, row in groups_to_plot.iterrows():
-            group1 = row.group1
-            group2 = row.group2
-            p_value = row.p_value
-            loc1 = (default_loc[0]-x_offset, default_loc[1] - (k+1) * y_offset)
-            loc2 = (default_loc[0]+x_offset, default_loc[1] - (k+1) * y_offset)
-            add_symbol_for_p_value(ax, p_value, loc1, color=colors_dict[group1], **marker_kwargs)
-            add_symbol_for_p_value(ax, p_value, loc2, color=colors_dict[group2], **marker_kwargs)
-            # add a dashed line between the two groups
-            ax.plot([loc1[0], loc2[0]], [loc1[1], loc2[1]], color="black", linewidth=LW_HAIRLINE, transform=ax.transAxes)
 
 
 def plot_aggregated_choice_ratios(ax, transition_to_node_dict, node_set, bottleneck_color, control_colors=None,
-                              random_value=0.2, xlabel=None, ylabel=None, start_idx=0, plot_control=True, **kwargs):
+                              random_value=0.2, xlabel=None, ylabel=None, start_idx=0, **kwargs):
     """
     start_idx: the data array do not specify outbound vs. homebound. so we only plot every other column starting from start_idx (0 for outbound, 1 for homebound)
     """
 
     start_node, goal_node, control_nodes = node_set
-    if plot_control:
-        assert len(control_colors) == len(control_nodes), f"Number of control colors {len(control_colors)} must match number of control nodes {len(control_nodes)}"
+    assert len(control_colors) == len(control_nodes), f"Number of control colors {len(control_colors)} must match number of control nodes {len(control_nodes)}"
     if xlabel is None:
         xlabel="Reward"
     if ylabel is None:
@@ -97,7 +45,7 @@ def plot_aggregated_choice_ratios(ax, transition_to_node_dict, node_set, bottlen
                             xlabel=xlabel,
                             ylabel=ylabel,
                             ylim=1.05, **kwargs)
-        elif plot_control and node in control_nodes:
+        elif node in control_nodes:
                 plot_array_data(ax,
                                 transition_array[:, start_idx::2],
                                 stats_type="mean",
@@ -119,7 +67,7 @@ def plot_aggregated_choice_ratios(ax, transition_to_node_dict, node_set, bottlen
 
 def plot_offpath_choice_ratios(ax, transition_dict, colors, smooth_func=None, smooth_window=5,
                                start_idx=None, chance_level=0.25, xlabel="Reward",
-                               ylabel="Choice ratio", ylim=0.5, linewidth=LW_HAIRLINE):
+                               ylabel="Choice ratio", ylim=0.5, linewidth=LW_DATA):
     """
     Population-average choice ratio over rewards, one line per transition (no spread).
 
@@ -151,7 +99,10 @@ def plot_offpath_choice_ratios(ax, transition_dict, colors, smooth_func=None, sm
     xlabel, ylabel : str
     ylim : float, default 1.05
         Upper y limit.
-    linewidth : float, default 1.0
+    
+    ``linewidth`` stays an explicit argument, defaulting to the LW_DATA group-mean
+    tier, so omitting it cannot fall through to matplotlib's heavier
+    ``lines.linewidth``; pinned by ``tests/test_line_style.py``.  No caller overrides it.
     """
     xs = None
     with warnings.catch_warnings():
@@ -174,7 +125,7 @@ def plot_offpath_choice_ratios(ax, transition_dict, colors, smooth_func=None, sm
                zorder=Z_REFERENCE, label="Chance")
 
 
-def plot_grouped_memory(ax, gap_array_list, xunit="traverse", yunit="Duration (s)", upper_y=None, plot_day=True, **kwargs):
+def plot_grouped_memory(ax, gap_array_list, xunit="traverse", yunit="Duration (s)", upper_y=None, **kwargs):
     """
     plot arrays of data, that come in the formats of gap_array_list: a list of tuples of (gap, data_array),
     where gap is a tuple of (start_day, end_day) and data_array is a 2D array of shape (n_sessions, n_traverses)
@@ -193,10 +144,9 @@ def plot_grouped_memory(ax, gap_array_list, xunit="traverse", yunit="Duration (s
     upper_y = ax.get_ylim()[1] if upper_y is None else upper_y
     ax.set_ylim(bottom=0, top=upper_y)
     # add day range labels
-    if plot_day:
-        for gap_str, day_x in day_xs:
-            ax.text(day_x, upper_y*0.9, gap_str, fontsize=TICK_SIZE,
-            color="black", ha="center", va="center", zorder=15)
+    for gap_str, day_x in day_xs:
+        ax.text(day_x, upper_y*0.9, gap_str, fontsize=TICK_SIZE,
+                color="black", ha="center", va="center", zorder=Z_ANNOTATION)
 
      # format
     ax.set_xlabel(f"First {n_traverses} {xunit}s after gaps")
@@ -207,9 +157,10 @@ def plot_grouped_memory(ax, gap_array_list, xunit="traverse", yunit="Duration (s
 
 
 def plot_group_scatter_box_comparison(ax, data_dict, kruskal_results, upper_y=None,
-                                      colordict=None, markersize=MS_AREA_SMALL, ylabel="N(reward) 1st hour", plot_ns=False,
-                                      plot_pairwise=True, plot_scatter=True, scatter_only=None,
-                                      markerdict=None, open_markers=None):
+                                      colordict=None, markersize=MS_AREA_SMALL, ylabel="N(reward) 1st hour", plot_ns=False, plot_scatter=True,
+                                      markerdict=None, open_markers=None,
+                                      point_sources=None, plot_pairwise=True,
+                                      box_linewidth=LW_HAIRLINE, scatter_linewidth=None):
     """
 
     ``scatter_only`` is an optional collection of category labels drawn as scatter
@@ -220,10 +171,36 @@ def plot_group_scatter_box_comparison(ax, data_dict, kruskal_results, upper_y=No
     and ``open_markers`` is an optional collection of labels drawn as hollow glyphs. Together
     they let two categories sharing a single ``colordict`` color be told apart by symbol
     (e.g. filled ``"^"`` vs. open ``"v"`` triangles).
+
+    The box and the scatter are drawn at different x offsets within each category slot
+    (``box_dx`` / ``scatter_dx``) instead of on top of one another, because a pooled
+    27-34 animal cloud otherwise buries the box's median and quartile edges. ``box_width``,
+    ``jitter`` and ``box_linewidth`` default to the shared ``BOX_SCATTER_*`` geometry in
+    plot_constants; pass ``box_dx=0, scatter_dx=0`` to restore the old overlaid layout.
+
+    ``label_map`` optionally maps a category label to the string drawn on the x axis, for
+    categories whose name is too long for a narrow panel (e.g. wrapping a long pooled-group name
+    onto two lines). It affects the tick only -- the dict keys, the statistics and any
+    legend entry keep the unwrapped name.
+
+    ``point_sources`` optionally maps a category label to a per-value sequence of SOURCE
+    labels (one per value, same order as ``data_dict[label]``), splitting that category's
+    scatter into sub-cohorts drawn with their own style while the box keeps the single
+    ``colordict`` color. This is how a pooled group shows which cohort each animal came
+    from: the merged "Control" group draws one blue box over navy filled Sibling
+    points and sky-blue hollow Wildtype points. ``source_styles`` maps a source label to
+    ``plot_jittered_scatter`` keyword arguments (``color`` / ``marker`` / ``open_marker``)
+    and defaults to :data:`~manhattan_maze.plot_constants.POOLED_SOURCE_STYLES`. Categories
+    absent from ``point_sources`` are drawn as a single scatter as before.
+
+    ``scatter_linewidth`` is the marker-edge counterpart of ``box_linewidth``
     """
+    # House geometry for the box+scatter pair (see plot_constants).
+    box_width, jitter = BOX_SCATTER_BOX_WIDTH, BOX_SCATTER_JITTER
+    box_dx, scatter_dx = BOX_SCATTER_BOX_DX, BOX_SCATTER_SCATTER_DX
     if colordict is None:
         colordict = genotype_colors
-    scatter_only = set(scatter_only or [])
+    scatter_only = set()
     open_markers = set(open_markers or [])
     categories = list(data_dict.keys()) # depending on the keys, make pairwise comparison
     # check if category in colordict:
@@ -236,27 +213,48 @@ def plot_group_scatter_box_comparison(ax, data_dict, kruskal_results, upper_y=No
         counts = data_dict[gt]
         if plot_scatter:
             marker = markerdict.get(gt, "o") if markerdict else "o"
-            plot_jittered_scatter(ax, k, counts, color=colordict[gt], markersize=markersize,
-                                  marker=marker, open_marker=gt in open_markers)
+            sources = (point_sources or {}).get(gt)
+            if sources is None:
+                plot_jittered_scatter(ax, k + scatter_dx, counts, color=colordict[gt],
+                                      markersize=markersize, jitter=jitter,
+                                      marker=marker, open_marker=gt in open_markers,
+                                      linewidths=scatter_linewidth)
+            else:
+                # one scatter call per source cohort, so colour AND fill/marker can differ
+                # within the category. dict.fromkeys keeps first-appearance order, which
+                # makes the draw order (and so the overplotting) deterministic.
+                styles = POOLED_SOURCE_STYLES
+                sources = np.asarray(sources)
+                values = np.asarray(counts)
+                if len(sources) != len(values):
+                    raise ValueError(f"point_sources[{gt!r}] has {len(sources)} labels for "
+                                     f"{len(values)} values")
+                for src in dict.fromkeys(sources.tolist()):
+                    style = styles[src]
+                    plot_jittered_scatter(ax, k + scatter_dx, values[sources == src],
+                                          markersize=markersize, jitter=jitter,
+                                          color=style["color"],
+                                          marker=style.get("marker", "o"),
+                                          open_marker=style.get("open_marker", False),
+                                          linewidths=scatter_linewidth)
         if gt not in scatter_only:
-            plot_box(ax, k, counts, color=colordict[gt], box_width=0.5)
+            plot_box(ax, k + box_dx, counts, color=colordict[gt], box_width=box_width,
+                     linewidth=box_linewidth)
     max_rewards = max([max(counts) for counts in data_dict.values()])
     if upper_y is None:
-        # leave headroom so the tallest box/scatter clears the significance-bracket
-        # band, which now starts at axes fraction bracket_base (~0.78) in
-        # plot_pairwise_results_across_bars.
         upper_y = max_rewards / 0.7
     # add significance bracket
     ax.set_ylim(0, upper_y)
-    plot_pairwise_results_across_bars(ax, kruskal_results, categories, upper_y, plot_ns=plot_ns, plot_pairwise=plot_pairwise)
+    plot_pairwise_results_across_bars(ax, kruskal_results, categories, upper_y, plot_ns=plot_ns,
+                                      plot_pairwise=plot_pairwise)
 
     ax.set_xticks(range(len(categories)))
-    ax.set_xticklabels(categories, fontsize=TICK_SIZE)
+    ax.set_xticklabels(list(categories),
+                       fontsize=TICK_SIZE)
     ax.set_ylabel(ylabel, fontsize=FONT_SIZE)
 
 
-def plot_pairwise_results_across_bars(ax, kruskal_results, categories, upper_y=None, plot_ns=False, plot_pairwise=True,
-                                      bracket_base=0.78, bracket_step=0.07):
+def plot_pairwise_results_across_bars(ax, kruskal_results, categories, upper_y=None, plot_ns=False, plot_pairwise=True):
     """
     Stack pairwise significance brackets in the top band of the axes.
 
@@ -273,99 +271,45 @@ def plot_pairwise_results_across_bars(ax, kruskal_results, categories, upper_y=N
     upper_y : float or None
         Unused for placement (kept for backward compatibility); heights are now
         axes-relative via ``bracket_base``/``bracket_step``.
-    bracket_base, bracket_step : float
-        Axes-fraction height of the lowest bracket and the gap between stacked ones.
     """
+    bracket_step = 0.07
+    bracket_base = 0.78
     kruskal_stat, kruskal_p, pairwise_results = kruskal_results
-    if not plot_pairwise: # plot only kruskal resutls
-        add_symbol_for_p_value(ax, kruskal_p, (0.5, 0.9), loc_type="axis", plot_ns=plot_ns)
-    if plot_pairwise and pairwise_results is None: # not significant kruskal results.
-        add_symbol_for_p_value(ax, kruskal_p, (0.5, 0.9), loc_type="axis", plot_ns=True)
-    else: # significant pairwise results
-        if not plot_ns:
-            groups_to_plot = pairwise_results[pairwise_results.p_value < 0.05].reset_index(drop=True)
-        else:
-            groups_to_plot = pairwise_results
-        for k, row in groups_to_plot.iterrows():
-            group1 = row.group1
-            group2 = row.group2
-            p_value = row.p_value
-            x1 = categories.index(group1)
-            x2 = categories.index(group2)
-            y = bracket_base + k * bracket_step  # axes fraction (blended transform)
-            loc1 = (x1, y)
-            loc2 = (x2, y)
-            add_signficance_bracket(ax, loc1, loc2, p_value, plot_ns=True, marker_type="multiple", loc_type="blended")
+    # The omnibus-only symbol rides the same "blended" transform as the brackets below, so
+    # its height stays a live axes fraction.  ``loc_type="axis"`` instead bakes 0.9 into the
+    # ylim in force at draw time, and a caller that equalises ylim across panels afterwards
+    # (plot_d_gen_supp E/F) would then see the symbol sit lower in whichever panel did not
+    # set the shared maximum.  x is the axes mid-point in data coordinates -- what the old x
+    # fraction of 0.5 resolved to.
+    x_mid = float(np.mean(ax.get_xlim()))
+    if pairwise_results is None:
+        # Omnibus not significant, so the gate closed and no post-hoc was run.  The omnibus
+        # is all there is to show, hence plot_ns=True regardless of the caller's setting.
+        add_symbol_for_p_value(ax, kruskal_p, (x_mid, 0.9), loc_type="blended", plot_ns=True)
+        return
+    if not plot_pairwise:
+        # Caller wants the omnibus only.  Use this where the post-hoc is not interpretable
+        # even though the gate opened -- e.g. at n=5 the two-sided Wilcoxon signed-rank
+        # p cannot fall below 2/2**5 = 0.0625, so every pair is "ns" by construction and
+        # annotating them misreports the design as a null result (see plot_d_motif.py).
+        add_symbol_for_p_value(ax, kruskal_p, (x_mid, 0.9), loc_type="blended", plot_ns=plot_ns)
+        return
+    if not plot_ns:
+        groups_to_plot = pairwise_results[pairwise_results.p_value < 0.05].reset_index(drop=True)
+    else:
+        groups_to_plot = pairwise_results
+    for k, row in groups_to_plot.iterrows():
+        group1 = row.group1
+        group2 = row.group2
+        p_value = row.p_value
+        x1 = categories.index(group1)
+        x2 = categories.index(group2)
+        y = bracket_base + k * bracket_step  # axes fraction (blended transform)
+        loc1 = (x1, y)
+        loc2 = (x2, y)
+        add_signficance_bracket(ax, loc1, loc2, p_value, plot_ns=True, marker_type="multiple", loc_type="blended")
 
 
-def plot_late_early_comparison(axes, durations, midpoint=10, endpoint=20, **plot_array_data_kwargs):
-    assert len(axes) == len(durations) ==2, "Only supports two group comparison"
-    for k, duration in enumerate(durations):
-        sub_duration = duration[:, :midpoint] if k == 1 else duration[:, midpoint:]
-        xs = np.arange(midpoint)+1 if k == 1 else np.arange(midpoint, endpoint)+1
-        plot_array_data(axes[k], sub_duration, xs=xs, **plot_array_data_kwargs)
-
-
-def plot_gap_comparison_series(axes, gap_durations, color="tab:grey", midpoint=10, upper_y=200, stats_type="median",
-                               ylabel="Duration (s)", **plot_array_data_kwargs):
-    """
-    Compare the late previous session with early next session with a certain size of gap.
-    """
-    assert len(axes) == len(gap_durations)+1, f"the axes and dataset lengths must match, got {len(axes)} axes and {len(gap_durations)} datasets"
-    
-    _, duration_day1_comparison = gap_durations[0]
-    endpoint = duration_day1_comparison[0].shape[1]
-    assert midpoint < endpoint, f"midpoint {midpoint} is out of range"
-
-    # plot prior as a box scatter plot
-    plot_late_early_comparison(axes[:2], duration_day1_comparison, midpoint=midpoint, endpoint=endpoint,
-                               scatter_colors=[color], stats_type=stats_type,
-                        default_color=color, **plot_array_data_kwargs)
-
-    axes[0].text(0.5, 0.9, "Day1 late", ha="center", va="center", transform=axes[0].transAxes,
-                        fontsize=TICK_SIZE)
-    # draw a line for the median from day1 late
-    axes[1].text(0.5, 0.9, "Day2 early", ha="center", va="center", transform=axes[1].transAxes,
-                        fontsize=TICK_SIZE)
-    # next two only plot duration box plot
-    for k, (gap_range, duration_comparison) in enumerate(gap_durations[1:]):
-        duration_group = []
-        for j, duration in enumerate(duration_comparison):
-            sub_duration = duration[:, :midpoint] if j == 1 else duration[:, midpoint:]
-            sub_duration = sub_duration.flatten()
-            duration_group.append(sub_duration)
-            # plot box if median,
-            if stats_type == "median":
-                plot_box(axes[k + 2], x=j, ys=sub_duration, color=color)
-                plot_jittered_scatter(axes[k + 2], x=j, ys=sub_duration, markersize=MS_AREA_SMALL, scatter_alpha=0.5,
-                                             color=color)
-            elif stats_type == "mean": # plot error bar with whiskers only
-                mean = np.nanmean(sub_duration)
-                sem = stats.sem(sub_duration, nan_policy="omit")
-                axes[k + 2].errorbar(x=j, y=mean, yerr=sem, color=color, capsize=CAPSIZE,)
-            else:
-                raise ValueError("stats_type must be either 'median' or 'mean'")
-
-        # format and stats test
-        axes[k + 2].set_xticks([0, 1])
-        axes[k + 2].set_xticklabels(["Pre-late", "Post-early"], rotation=45)
-        axes[k + 2].text(0.5, 0.9, f"{gap_range[0]}- to {gap_range[1] - 1}-day", ha="center", va="center",
-                                transform=axes[k + 2].transAxes, fontsize=TICK_SIZE)
-        axes[k+2].set_xlim(-0.3, 1.3)
-
-        # perform within-subject wilcoxon signed-rank test and add significance bracket
-        stat, p_value = stats.wilcoxon(duration_group[0], duration_group[1])
-        y = upper_y * 0.8
-        loc1 = (0, y)
-        loc2 = (1, y)
-        add_signficance_bracket(axes[k+2], loc1, loc2, p_value, plot_ns=True, marker_type="multiple", loc_type="numeric")
-
-    for i, ax in enumerate(axes):  # format all axes
-        ax.set_ylim(0, upper_y)
-        if i == 0:
-            ax.set_ylabel(ylabel)
-        else:
-            ax.yaxis.set_visible(False)
 
 
 def get_param_ci(summary_df, param_name):
@@ -427,9 +371,6 @@ def annotate_param_estimate(ax, x, estimate, ci_lower, ci_upper, y, color, zorde
         prec = format_value_str(estimate)
     lo_err = estimate - ci_lower
     hi_err = ci_upper - estimate
-    # These digits are annotation, not notation, so they follow the sans body font. The
-    # mathtext wrapper is still needed to stack the +hi/-lo superscript, so the digits go
-    # through \mathregular, which binds to font.family instead of the maths font.
     value_str = (
         rf"$\mathregular{{{estimate:.{prec}g}}}$" + "\n" +
         rf"$^{{\mathregular{{+{hi_err:.{prec}g}}}}}_{{\mathregular{{-{lo_err:.{prec}g}}}}}$"
@@ -442,7 +383,7 @@ def annotate_param_estimate(ax, x, estimate, ci_lower, ci_upper, y, color, zorde
 
 
 def plot_param_estimate_with_ci(ax, x, summary_df, param_name, color, ylim,
-                                markersize=MS_PT_SMALL, capsize=CAPSIZE, annotate=True):
+                                markersize=MS_PT_SMALL, capsize=CAPSIZE):
     """
     Plot a single parameter estimate as an asymmetric-CI error bar, optionally annotated.
 
@@ -459,11 +400,11 @@ def plot_param_estimate_with_ci(ax, x, summary_df, param_name, color, ylim,
     """
     estimate, ci_lower, ci_upper = get_param_ci(summary_df, param_name)
     yerr = np.array([[estimate - ci_lower], [ci_upper - estimate]])
-    ax.errorbar(x, estimate, yerr=yerr, color=color, fmt=".", markersize=markersize, capsize=capsize)
-    if annotate:
-        prec = format_value_str(ylim[1])
-        annotate_param_estimate(ax, x, estimate, ci_lower, ci_upper, PARAM_ANNOTATION_Y, color,
-                                prec=prec, zorder=10)
+    ax.errorbar(x, estimate, yerr=yerr, color=color, fmt=".", markersize=markersize,
+                capsize=capsize, elinewidth=LW_HAIRLINE)
+    prec = format_value_str(ylim[1])
+    annotate_param_estimate(ax, x, estimate, ci_lower, ci_upper, PARAM_ANNOTATION_Y, color,
+                            prec=prec, zorder=Z_MARKER)
     return estimate, ci_lower, ci_upper
 
 
@@ -483,12 +424,10 @@ def plot_ci_ratios(ax, ratio_df, param_latex=None, color="black", reference=1.0,
     One horizontal error bar per row of ``ratio_df``: the y-axis lists the
     curve-derived quantities (LaTeX labels) and the x-axis shows each ratio with its
     ``[CI_lower, CI_upper]`` interval.  Duration (D) and turn-error (E) rows
-    share one axis — concatenate the two metrics' rows before calling, e.g.::
+    share one axis, and the cached table already holds both metrics' rows::
 
         ratios = figure_data_dict   # from utils.load_all_figure_data()
-        d = ratios["Wildtype two day duration param ratios"]
-        e = ratios["Wildtype two day turn error rate param ratios"]
-        summary = pd.concat([d, e])
+        summary = ratios["Wildtype two day param ratios"]
         summary = summary[summary.Session == "all"]   # across-combinations summary rows
         plot_ci_ratios(ax, summary, param_latex=config.PARAM_LATEX)   # config from scripts/
 

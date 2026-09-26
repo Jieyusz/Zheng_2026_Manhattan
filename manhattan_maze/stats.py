@@ -1,34 +1,15 @@
-"""Nonparametric group statistics (Friedman/Kruskal/Wilcoxon/Mann-Whitney/Levene) and helpers.
+"""Nonparametric group statistics (Friedman/Kruskal/Wilcoxon/Mann-Whitney) and helpers.
 
 Split out of utils.py; see docs.
+
+All figure tests in this project are **two-sided** -- every ``alternative`` argument below
+is left at its ``"two-sided"`` default by the ``scripts/plot_*.py`` callers.  See the
+``alternative`` notes on the pairwise helpers before overriding that.
 """
-import numpy as np
 import pandas as pd
 from scipy import stats
-from manhattan_maze.utils import extract_timepoint_from_array_dict
 
-__all__ = ['get_ecdf', 'friedman_with_pairwise_wilcoxon', 'kruskal_with_pairwise_mann_whitney', 'create_within_subject_data_dict', 'levene_test', 'pairwise_wilcoxon_signed_rank_test', 'pairwise_mann_whitney_u_test', 'time_point_kruskal_mann_whitney_u_test']
-
-def get_ecdf(x):
-    """
-    Compute the empirical cumulative distribution function of ``x``.
-
-    Parameters
-    ----------
-    x : array-like
-        1-D data sample.
-
-    Returns
-    -------
-    x_sorted : np.ndarray
-        Data sorted in ascending order.
-    y : np.ndarray
-        ECDF values in [0, 1], linearly spaced over the number of observations.
-    """
-    x = np.sort(x)
-    # create the ECDF
-    y = np.linspace(0, 1, len(x))
-    return x, y
+__all__ = ['friedman_with_pairwise_wilcoxon', 'kruskal_with_pairwise_mann_whitney', 'pairwise_wilcoxon_signed_rank_test', 'pairwise_mann_whitney_u_test']
 
 
 def friedman_with_pairwise_wilcoxon(data_dict, **kwargs):
@@ -117,61 +98,6 @@ def kruskal_with_pairwise_mann_whitney(data_dict, **kwargs):
             return kruskal_stat, kruskal_p, None
 
 
-def create_within_subject_data_dict(data_list):
-    """
-    Filter to complete cases across a list of paired 1-D arrays.
-
-    Builds a dictionary of arrays sharing the same set of non-NaN positions
-    across all input arrays (listwise deletion of missing values).
-
-    Parameters
-    ----------
-    data_list : list of np.ndarray
-        List of 1-D float arrays of the same length.  Each array is one
-        measurement condition; NaN indicates a missing observation.
-
-    Returns
-    -------
-    dict of {int: np.ndarray}
-        Integer-keyed dictionary (0, 1, …) where each value is the filtered
-        array retaining only positions that are non-NaN in all input arrays.
-    """
-    mask = ~np.isnan(data_list[0])  # Initialize mask with the first array
-    for d_array in data_list[1:]:
-        mask = mask & ~np.isnan(d_array)  # Update mask to include only non-NaN values across all arrays
-
-    data_dict = {}
-    for i, d_array in enumerate(data_list):
-        # Filter the data array based on the mask
-        filtered_data = d_array[mask]
-        data_dict[i] = filtered_data
-
-    return data_dict
-
-
-def levene_test(sample1, sample2, center='median'):
-    """
-    Levene's test for homogeneity of variances between two samples.
-
-    Parameters
-    ----------
-    sample1 : array-like
-        First sample data.
-    sample2 : array-like
-        Second sample data.
-    center : {'median', 'mean', 'trimmed'}, default 'median'
-        Centering method.  ``'median'`` gives the Brown-Forsythe variant.
-
-    Returns
-    -------
-    stat : float
-        Levene test statistic.
-    p_value : float
-        Two-tailed p-value.
-    """
-    vals = [sample1, sample2]
-    stat, p_value = stats.levene(*vals, center=center)
-    return stat, p_value
 
 
 def pairwise_wilcoxon_signed_rank_test(data_dict, alternative="two-sided"):
@@ -184,7 +110,6 @@ def pairwise_wilcoxon_signed_rank_test(data_dict, alternative="two-sided"):
         Keys are group labels; values are matched (within-subject) 1-D arrays
         of equal length.
     alternative : {'two-sided', 'greater', 'less'}, default 'two-sided'
-        Alternative hypothesis passed to :func:`scipy.stats.wilcoxon`.
 
     Returns
     -------
@@ -218,7 +143,6 @@ def pairwise_mann_whitney_u_test(data_dict, alternative='two-sided', nan_policy=
     data_dict : dict of {any: array-like}
         Keys are group labels; values are independent 1-D data arrays.
     alternative : {'two-sided', 'greater', 'less'}, default 'two-sided'
-        Alternative hypothesis passed to :func:`scipy.stats.mannwhitneyu`.
     nan_policy : {'omit', 'propagate', 'raise'}, default 'omit'
         How to handle NaN values.
 
@@ -244,37 +168,3 @@ def pairwise_mann_whitney_u_test(data_dict, alternative='two-sided', nan_policy=
             })
     return pd.DataFrame(pairwise_results)
 
-
-def time_point_kruskal_mann_whitney_u_test(data_dict, time_range=None, alternative='two-sided',  nan_policy="omit", ):
-    """
-    Run per-time-point Kruskal-Wallis and Mann-Whitney U tests.
-
-    Parameters
-    ----------
-    data_dict : dict of {any: np.ndarray}
-        Values are 2-D arrays of shape (n_animals, n_time).
-    time_range : int or None, default None
-        Number of time points to test.  Defaults to the minimum n_time across
-        all arrays.
-    alternative : {'two-sided', 'greater', 'less'}, default 'two-sided'
-        Passed to :func:`kruskal_with_pairwise_mann_whitney`.
-    nan_policy : str, default 'omit'
-        Passed to :func:`kruskal_with_pairwise_mann_whitney`.
-
-    Returns
-    -------
-    list of tuple
-        One element per time point; each element is the return value of
-        :func:`kruskal_with_pairwise_mann_whitney` (kruskal_stat, kruskal_p,
-        pairwise_results).
-    """
-    stats_results = []
-    if time_range is None:
-        # get the array shape for this
-        array_sizes = [val.shape[1]for val in data_dict.values()]
-        time_range = np.min(array_sizes)
-    for t in range(time_range):
-        sub_dict = extract_timepoint_from_array_dict(data_dict, t)
-        u_tests = kruskal_with_pairwise_mann_whitney(sub_dict, alternative=alternative, nan_policy=nan_policy)
-        stats_results.append(u_tests)
-    return stats_results

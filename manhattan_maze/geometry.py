@@ -4,7 +4,7 @@ Split out of utils.py; see docs.
 """
 import numpy as np
 
-__all__ = ['xyz_to_ti', 'ti_x', 'ti_y', 'ti_z', 'z_xy', 'ti_to_xyz', 'ti_to_ci', 'xyz_to_ci', 'same_col', 'same_row', 'is_diagonal', 'same_corridor', 'manhattan_dist']
+__all__ = ['xyz_to_ti', 'ti_x', 'ti_y', 'ti_z', 'z_xy', 'ti_to_xyz', 'xyz_to_ci', 'same_col', 'same_row', 'is_diagonal', 'same_corridor', 'manhattan_dist']
 
 def xyz_to_ti(xyz, maze_size=11):
     """
@@ -119,24 +119,6 @@ def ti_to_xyz(ti, maze_size=11):
     xyz = np.array([ti_x(ti, maze_size), ti_y(ti, maze_size), ti_z(ti, maze_size)]).T
     return xyz
 
-
-def ti_to_ci(ti, maze_size=11):
-    """
-    Convert a tile index to its corridor index.
-
-    Parameters
-    ----------
-    ti : int or array-like
-        Tile index [tile index 0–2·maze_size²−1].
-    maze_size : int, default 11
-
-    Returns
-    -------
-    np.ndarray
-        Corridor index array.  See :func:`xyz_to_ci` for encoding.
-    """
-    xyz = ti_to_xyz(ti, maze_size=maze_size)
-    return xyz_to_ci(xyz, maze_size=maze_size)
 
 
 def xyz_to_ci(xyz, maze_size=11):

@@ -3,7 +3,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 # add arg parser for saving figure path
 import config
-config.set_plot_style()  # apply manuscript matplotlib style (R6)
+config.set_plot_style()  # apply manuscript matplotlib style
 save_path = config.parse_save_path()
 fig_width = 5
 fig_height = 4
@@ -17,8 +17,6 @@ gs0 = FIG.add_gridspec(3, 1, height_ratios=[0.8, 1, 1], hspace=0.05)
 # Row 1: raster of rewards
 gs00 = gs0[0].subgridspec(1, 1)
 ax_a = FIG.add_subplot(gs00[0])
-# The example sessions are exported as flat per-bout/per-tile tables (R8): "bout meta"
-# carries the cumulative in-maze times and reward flags the raster needs.
 example_meta = figure_data_dict["Mask D example bout meta"]
 example_manifest = figure_data_dict["Mask D example manifest"]
 all_colors = [plt.cm.tab10(i) for i in range(n_all_d_animals)]
@@ -48,8 +46,6 @@ gs20 = gs0[2].subgridspec(1, 3, width_ratios=[2, 2, 1.5], wspace=0.05)
 # add individual mouse speed
 ax_d = FIG.add_subplot(gs20[0])
 # example of individual
-# The speed histogram is binned here, not in gen: bw/tm are panel choices. The step-time
-# point process is derived from the exported tile rows.
 example_tiles = figure_data_dict["Mask D example tile steps"]
 speed_row = example_manifest[example_manifest.example == config.MASK_D_EXAMPLE_ID].iloc[0]
 plot_utils.plot_speed_hist(
@@ -57,9 +53,6 @@ plot_utils.plot_speed_hist(
                                  speed_row.fps),
     all_colors[-3:][config.MASK_D_EXAMPLE_ID],
     session_span_s=speed_row.session_span_s, in_maze_end_s=speed_row.in_maze_end_s,
-    # bw/tm are in SECONDS: 3-minute bins over the whole in-maze session. tm=None lets
-    # binned_step_rate fall back to in_maze_end_s, which this example overruns (~249 min)
-    # -- a fixed tm would silently truncate the panel and contradict the caption.
     bw=3 * 60, tm=None) # same example animal as plot_d_motif
 
 ax_e = FIG.add_subplot(gs20[1])
@@ -68,14 +61,10 @@ plot_utils.plot_array_data(ax_e, speed_array, stats_type="mean", scatter_colors=
                            plot_shade=True, connect_scatters=True, xlabel="Traverse #",
                            ylabel="Speed (tiles/s)", ylim=3)
 
-# First-journey bottleneck timing: time from the start of the first bout to the
-# first bottleneck encounter (x) vs. time from the last bottleneck visit to the
-# first reward (y), one point per animal (data from gen_wildtype_d_data).
+# First-journey bottleneck timing
 ax_time = FIG.add_subplot(gs20[2])
 timing = figure_data_dict["Wildtype D first journey timing"]
 valid = ~np.isnan(timing).any(axis=1)
-# color each point by its animal index (all_colors is tab10-by-index), so the
-# example animals in panel A carry the same color here.
 point_colors = [all_colors[i] for i in np.flatnonzero(valid)]
 ax_time.scatter(timing[valid, 0], timing[valid, 1], color=point_colors, s=config.MS_AREA_LARGE, )
 ax_time.set_xlabel("Time to bottleneck (s)", fontsize=plot_utils.TICK_SIZE)

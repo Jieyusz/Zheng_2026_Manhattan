@@ -4,16 +4,13 @@ import numpy as np
 
 # add arg parser for saving figure path
 import config
-config.set_plot_style()  # apply manuscript matplotlib style (R6)
+config.set_plot_style()  # apply manuscript matplotlib style
 save_path = config.parse_save_path()
 fig_width = 5.8
-fig_height = 3.9
+fig_height = 3.5
 
 ## data loading (eventually will use the same for all files);
 figure_data_dict = utils.load_all_figure_data()
-
-# shared kwargs for every mean-trajectory curve panel; displace_bars offsets each
-# group horizontally so overlapping error bars stay legible.
 CURVE_KWARGS = dict(stats_type="mean", linewidth=config.LW_DATA, plot_shade=True,
                     connect_scatters=True, plot_scatter=False, displace_bars=True)
 
@@ -37,14 +34,15 @@ def mask_d_dict(mask_metric, wildtype_metric):
     Returns
     -------
     dict of str to numpy.ndarray
-        Mapping ``{"Acortical", "Control", "Wildtype"}`` to per-animal arrays.
+        Mapping ``{"Acortical", "Sibling", "Wildtype"}`` to per-animal arrays (display
+        names).
     """
     return {**utils.select_by_prefix(figure_data_dict, config.GENOTYPES[:2], f"Mask D {mask_metric}"),
             "Wildtype": figure_data_dict[f"Wildtype D {wildtype_metric}"][:, :20]}
 
 
 def mean_similarity(genotype):
-    """Per-animal similarity averaged over the three groups, dropping unscored animals.
+    """Per-animal similarity averaged over the three groups, listwise-complete.
 
     Parameters
     ----------
@@ -53,18 +51,20 @@ def mean_similarity(genotype):
 
     Returns
     -------
-    numpy.ndarray, shape (n_scored_animals,)
+    numpy.ndarray, shape (n_complete_animals,)
         Mean adjusted-Jaccard similarity per animal.
     """
     per_animal = np.array(figure_data_dict[f"{genotype} D average traverse similarity"])
-    keep = ~np.isnan(per_animal).all(axis=1)  # animals with no similarity data at all
-    return np.nanmean(per_animal[keep], axis=1)
+    # An animal with a single traverse pair leaves 1x1 self matrices, whose strict lower
+    # triangle is empty -> only $J_{O,H'}$ is scored, and that group runs systematically
+    # lowest.  Require all three, as panel E does, so every point is the same quantity.
+    return utils.drop_incomplete_rows(per_animal).mean(axis=1)
 
 
 FIG = plt.figure(layout="constrained", figsize=(fig_width, fig_height))
 # A-C: how the three genotypes learn Mask D. D-F: how similar their routes are -- D is one
 # example acortical mouse's three similarity matrices, E and F the population summaries.
-gs0 = FIG.add_gridspec(2, 1)
+gs0 = FIG.add_gridspec(2, 1, height_ratios=[1, 0.8])
 
 # row 1: genotype comparison under Mask D
 gs00 = gs0[0].subgridspec(1, 3)
@@ -82,34 +82,20 @@ for i, (ax, (data, xlabel, ylabel, ylim)) in enumerate(zip(axes_d, d_panels)):
     else:
         ax.get_legend().remove()
 
-# row 2: Mask-D route similarity (adjusted Jaccard, see sec:similarity). D is the per-animal
-# view -- one example acortical mouse's three traverse-similarity matrices, drawn as
-# fig:d_motif A does for a wildtype mouse: same 3-matrices-plus-colorbar block, hence the
-# 0.1-wide colorbar slot. E repeats the fig:d_motif B readout for Acortical mice and F
-# compares the overall level across genotypes; both show routes stay dissimilar, i.e. the
-# animals do not replay a fixed turn sequence.
-# The matrix columns get the larger ratios even though they hold the smaller panels: the
-# matrices are aspect-equal squares, so they are limited by cell *width* (0.64 in of a
-# 1.37 in-tall cell) and extra width is the only thing that enlarges them.
+# row 2: Mask-D route similarity (adjusted Jaccard, see sec:similarity).
 gs10 = gs0[1].subgridspec(1, 6, width_ratios=[1.55, 1.55, 1.55, 0.1, 0.95, 0.8])
 axes_mat = [FIG.add_subplot(gs10[j]) for j in range(4)]
 ac_similarity_list = figure_data_dict["Acortical D similarity matrices"]
-# Chosen by content (the richest triplet), not a positional index -- most entries here are
-# 1x1 (a single traverse pair) and the list is reordered by every regeneration.
 j_oo, j_hh, j_oh_prime = utils.select_similarity_example(ac_similarity_list)
-# tick-size labels: at this panel width the titles and axis labels would otherwise take a
-# large share of the cell, and only spare width can enlarge the aspect-equal matrices
 plot_utils.plot_maskd_similarity_matrix(axes_mat, j_oo=j_oo, j_hh=j_hh, j_oh_prime=j_oh_prime,
                                         labels=list(config.SIMILARITY_LATEX.values()),
                                         axis_labels=config.TRAVERSE_LATEX,
                                         cmap=plt.cm.plasma, plot_colorbar=True,
-                                        label_fontsize=plot_utils.TICK_SIZE)
+                                        label_fontsize=plot_utils.FONT_SIZE)
 
 ax_sim_ac = FIG.add_subplot(gs10[4])
 ac_sims = np.array(figure_data_dict["Acortical D average traverse similarity"])
-# Friedman is a repeated-measures test, so restrict to animals scored in all three groups
-# (an animal with too few traverses of one bout type has NaN for that group).
-ac_sims = ac_sims[~np.isnan(ac_sims).any(axis=1)]
+ac_sims = utils.drop_incomplete_rows(ac_sims)
 ac_sims_dict = {label: ac_sims[:, i] for i, label in enumerate(config.SIMILARITY_LATEX)}
 plot_utils.plot_group_scatter_box_comparison(
     ax_sim_ac, ac_sims_dict, utils.friedman_with_pairwise_wilcoxon(ac_sims_dict),
@@ -118,7 +104,7 @@ plot_utils.plot_group_scatter_box_comparison(
 ax_sim_ac.set_xticklabels(list(config.SIMILARITY_LATEX.values()))
 # rotated as in panel F: the three J labels overprint each other at this panel width
 ax_sim_ac.tick_params(axis="x", rotation=45)
-plot_utils.add_panel_title(ax_sim_ac, "Acortical", fontsize=plot_utils.TICK_SIZE,
+plot_utils.add_panel_title(ax_sim_ac, "Acortical", fontsize=plot_utils.FONT_SIZE,
                            color=plot_utils.genotype_colors["Acortical"])
 
 # genotype comparison: one value per animal, averaged over the three similarity groups
@@ -128,17 +114,10 @@ plot_utils.plot_group_scatter_box_comparison(
     ax_sim_gt, sim_by_genotype, utils.kruskal_with_pairwise_mann_whitney(sim_by_genotype),
     colordict=plot_utils.genotype_colors, ylabel="Mean similarity", plot_ns=True)
 ax_sim_gt.tick_params(axis="x", rotation=45)
-# E and F plot the SAME quantity, so they must share a y-scale to be comparable; autoscaling
-# put them on different scales (E is inflated by its three significance brackets).
 _sim_top = max(ax_sim_ac.get_ylim()[1], ax_sim_gt.get_ylim()[1])
 for _ax in (ax_sim_ac, ax_sim_gt):
     _ax.set_ylim(0, _sim_top)
-# F's y axis is E's, so its label and ticks are redundant; hiding them buys the row width
-# back (same trick as fig:d_motif's off-diagonal panels).
 ax_sim_gt.yaxis.set_visible(False)
-
-# one letter per panel, in reading order; row 2's matrix triplet gets a single letter (D), as
-# fig:d_motif does for the same block
 plot_utils.add_letter_labels(FIG, [(0.01, 0.98), (0.35, 0.98), (0.67, 0.98),
-                                   (0.01, 0.48), (0.72, 0.48), (0.89, 0.48)])
+                                   (0.01, 0.44), (0.72, 0.44), (0.88, 0.44)])
 config.save_figure(FIG, "ac_d_supp.pdf", save_path)

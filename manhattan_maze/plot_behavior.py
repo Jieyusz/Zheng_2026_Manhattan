@@ -1,14 +1,6 @@
 """Rasters, corridor-discovery, Markov-step, memory, and single-session/bout plots.
 
 Split out of plot_utils.py.
-
-The ``plot_bout_path`` / ``plot_tile_seq`` / ``plot_reward_raster`` /
-``plot_tile_distance`` / ``plot_speed_hist`` family are the *render* halves of the
-:class:`~manhattan_maze.trajectory.Session` and
-:class:`~manhattan_maze.trajectory.Bout` plotting methods: they take the flat tables
-produced by :mod:`manhattan_maze.plot_data` instead of live objects, so ``plot_*.py``
-can draw these panels straight from ``data/figure_data/*.parquet`` (R8).  The methods
-themselves now delegate here, which keeps one copy of the drawing logic (R2).
 """
 import time
 
@@ -16,176 +8,26 @@ import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib.legend_handler import HandlerTuple
-from manhattan_maze.plot_constants import (ALPHA_FAINT, CAPSIZE, FONT_SIZE, LW_DATA, LW_HAIRLINE,
+from manhattan_maze.plot_constants import (ALPHA_FAINT, CAPSIZE, LW_DATA, LW_HAIRLINE,
                                             LW_TRAJECTORY, MARKER_SIZE, MS_AREA_LARGE, TICK_SIZE,
                                             Z_DATA, Z_RAW_TRACE, Z_REFERENCE)
-from manhattan_maze.plot_utils import add_panel_title, bout_type_color_dict, distance_reward_marker, format_yaxis_color, genotype_colors, plot_jittered_scatter, plot_maskd_corridor_interval, plot_oh_scatter_line, session_distance_plot_label, set_corridor_steps_axis
+from manhattan_maze.plot_constants import bout_type_color_dict, genotype_colors
+from manhattan_maze.plot_utils import add_panel_title, distance_reward_marker, format_yaxis_color, gap_to_str, oh_marker_kwargs, plot_jittered_scatter, plot_oh_scatter_line, session_distance_plot_label
 from manhattan_maze.plot_data import TRAVERSE_BOUT_TYPES
 from manhattan_maze.utils import make_colorline
 
-__all__ = ['plot_example_rasters', 'plot_example_rasters_from_data', 'plot_markov_in_p10',
-           'plot_top_patterns', 'plot_corridor_discovery_pair', 'plot_markov_comparisons_average_steps',
-            'plot_individual_memory', 'plot_relative_memory',
-            'plot_bout_path', 'plot_tile_seq', 'plot_reward_raster', 'plot_tile_distance',
-            'binned_step_counts', 'binned_step_rate', 'plot_speed_hist']
+__all__ = ['plot_example_rasters_from_data', 'plot_individual_memory', 'plot_relative_memory', 'plot_bout_path', 'plot_tile_seq', 'plot_reward_raster', 'plot_tile_distance', 'binned_step_counts', 'binned_step_rate', 'plot_speed_hist']
 
 
-def plot_example_rasters(ax, sessions, cmap=plt.cm.tab10, y_increment=0.1, keep_original_names=False, markersize=MARKER_SIZE):
-    '''
-    Plot example rasters for the reward intervals any number
-    :param ax:
-    :param sessions:
-    :param cmap:
-    :param y_increment:
-    :param markersize:
-    :return:
-    '''
-    if isinstance(cmap, mpl.colors.Colormap):
-        cmap = [cmap(i) for i in range(len(sessions))]
-    else:
-        assert isinstance(cmap, (list, tuple)) and len(cmap) >= len(sessions), "cmap must be a list of colors with length at least equal to the number of sessions"
-
-    out_scatters, home_scatters = [], []
-    for s, session in enumerate(sessions):
-        out_s, home_s, end_line = session.plot_reward_interval_raster(ax, y_loc=s + 1, color=cmap[s],
-                                                                      markersize=markersize, y_increment=y_increment)
-        out_scatters.append(out_s)
-        home_scatters.append(home_s)
-
-    # Change y axis into animal names
-    ax.set_xlim(left=0)
-    ax.set_ylim(bottom=0.3, top=len(sessions) + 0.3)
-    ax.set_yticks(np.arange(len(sessions)) + 1)
-    if keep_original_names:
-        animal_names = [s.name.split("_")[0] for s in sessions]
-        ax.set_yticklabels(animal_names)
 
 
-    # merge the legend with the same name using handlertuples
-    ax.legend(handles=[tuple(out_scatters), tuple(home_scatters), end_line],
-              labels=["Out Reward", "Home Reward", "Session End"], handler_map={tuple: HandlerTuple(ndivide=None)},
-              bbox_to_anchor=(0, 1), loc="lower left", fontsize=TICK_SIZE, ncol=3)
-
-    ax.set_ylabel("Mouse")
-    ax.set_xlabel("Time in maze (s)")
 
 
-def plot_markov_in_p10(ax, color_list=["tab:blue", "tab:orange"], **kwargs):
-    '''
-    Plot Markov (zero order and first order) interval
-    :return:
-    '''
-    # first order
-    zero = ax.plot(np.arange(1, 10, 1), np.diff(np.arange(1, 10, 1)**2, prepend=0), color=color_list[0], label="Zero-order", **kwargs)
-    first = ax.plot(np.arange(1, 10, 1), np.ones((9)), color=color_list[1], label="1st-order", **kwargs)
-    set_corridor_steps_axis(ax, n_corridors=9)
-    return *zero, *first
-
-
-def plot_top_patterns(ax, top_patterns):
-    for i, (pattern, count) in enumerate(top_patterns):
-        ax.bar(i, count, label=str(pattern), color=plt.cm.viridis(i / len(top_patterns)))
-    ax.set_xticks(range(len(top_patterns)))
-    ax.set_xticklabels([str(pattern) for pattern, _ in top_patterns], rotation=45, ha='right',
-                       )
-    ax.set_ylabel("Frequency", )
-
-
-def plot_corridor_discovery_pair(session, axes=None, fig=None, figsize=(2, 6), n_corridors=None, maskd_special_params=None, **kwargs):
-    """
-    Plot the corridor discovery pair for the session
-    :param session: session object containing the corridor discovery data
-    :return: fig, axes, and plot_objects tuple
-    """
-    if n_corridors is None:
-        n_corridors = 17 if session.mask.name == "D" else 9
-
-    slices = session.slice_to_journeys()
-
-    if axes is None:
-        fig, axes = plt.subplots(2, 2, figsize=figsize, sharex=True, sharey="row", height_ratios=[1, 0.2])
-
-    plot_objects = []
-
-    for s in slices:
-        if not s:
-            continue
-        interval_array = s.get_corridor_sortie_intervals()
-        is_outbound = s[-1].is_outbound()
-        col = 0 if is_outbound else 1
-
-        line, scatter, _ = s.plot_corridor_seq_ordered(axes[0, col], **kwargs)
-
-        ax_plot = axes[1, col] if is_outbound else axes[1, col]
-        if session.mask.name == "D":
-            plot_maskd_corridor_interval(ax_plot, interval_array, maskd_special_params, alpha=0.7, linewidth=LW_DATA, linecolor="tab:brown")
-        else:
-            ax_plot.plot(np.arange(n_corridors) + 1, interval_array[:, 1], color="tab:brown", linewidth=LW_DATA)
-
-        plot_objects.append((line, scatter))
-
-    add_panel_title(axes[0, 0], "Outbound")
-    add_panel_title(axes[0, 1], "Homebound")
-    # add theoretical
-    if session.mask.name != "D":
-        plot_markov_in_p10(axes[1, 0], color_list=["tab:pink", "tab:grey"], linestyle="--", linewidth=LW_HAIRLINE)
-        plot_markov_in_p10(axes[1, 1], color_list=["tab:pink", "tab:grey"], linestyle="--", linewidth=LW_HAIRLINE)
-    for row in axes:
-        for ax in row:
-            set_corridor_steps_axis(ax, n_corridors=n_corridors)
-    axes[0, 1].yaxis.set_visible(False)
-    axes[1, 1].yaxis.set_visible(False)
-    axes[1, 0].set_ylabel("Interval (steps)", )
-    fig.set_tight_layout(True)
-
-    return fig, axes, plot_objects
-
-
-def plot_markov_comparisons_average_steps(session, axes=None, fig=None, figsize=(12, 5), maskd_special_params=None):
-    """
-    Plot the Markov comparisons for the session
-    :param session:
-    :return: fig, axes, and plot_objects tuple
-    """
-    if axes is None:
-        fig, axes = plt.subplots(1, 3, figsize=figsize, sharex=True)
-
-    mask = session.mask
-    corridor_order_indices = maskd_special_params.plot_corridor_order if mask.name == "D" else None
-    mask.plot_corridor_average_steps(axes[0], order_by_corridor_indices=True, model_type="Zero order",
-                                     corridor_order_indices=corridor_order_indices,
-                                     plot_numbers=True)
-    add_panel_title(axes[0], "Zero-order Markov")
-    mask.plot_corridor_average_steps(axes[1], order_by_corridor_indices=True, model_type="First order",
-                                     corridor_order_indices=corridor_order_indices, probability=1,
-                                     plot_numbers=True)
-    add_panel_title(axes[1], "1st-order Markov (forward p=1)")
-    # plot the session
-    session.plot_corridor_average_steps(axes[2], maskd_special_params=maskd_special_params)
-    # hide y axis
-    axes[1].yaxis.set_visible(False)
-    axes[2].yaxis.set_visible(False)
-    fig.set_tight_layout(True)
-
-    return fig, axes
-
-def plot_individual_memory(ax, metric_dict, averaging_func, a_days, axes_colors=None, unit="traverse",
-                           scatter_alpha=ALPHA_FAINT, scatter_zorder=Z_RAW_TRACE, **kwargs):
+def plot_individual_memory(ax, metric_dict, averaging_func, a_days, scatter_zorder=Z_RAW_TRACE, plot_scatter=True,
+                           **kwargs):
     """
     Per-traverse points for one animal, with a width-5 moving average over each day.
-
-    The raw points are deliberately de-emphasised -- faded to ``scatter_alpha`` and dropped
-    to ``scatter_zorder`` -- so the smoothed line reads as the primary signal. Both are
-    needed: at full z-order the markers are drawn over the line and break it up at every
-    crossing, so fading alone is not enough.
-
-    ``scatter_alpha`` / ``scatter_zorder`` are separate parameters rather than part of
-    ``**kwargs`` because ``**kwargs`` is forwarded to the mean line as well as to the
-    markers -- an ``alpha`` passed there would fade the line by the same amount, which is
-    the opposite of the intent.
-
-    Callers: fig:ac_mem_gen A (duration/turn error) and fig:ac_mem_supp B (speed), plus
-    ``scripts/defense_plots.py::fig_ac_memory_example``, which inherits these defaults.
+    ``plot_scatter=False`` drops the points entirely, leaving only the smoothed lines.
     """
     # one axis per metric; a twin y-axis is added only when a second metric is given
     metric_names = list(metric_dict.keys())
@@ -195,9 +37,7 @@ def plot_individual_memory(ax, metric_dict, averaging_func, a_days, axes_colors=
     else:
         axes = [ax, ax.twinx()]
 
-    if axes_colors is None:
-        axes_colors = ["tab:grey", "tab:red"]
-
+    axes_colors = ["tab:grey", "tab:red"]   # primary metric, then the twin axis
 
     for k, metric_name in enumerate(metric_names):
         metric_array = metric_dict[metric_name]
@@ -205,22 +45,22 @@ def plot_individual_memory(ax, metric_dict, averaging_func, a_days, axes_colors=
         for j in range(n_sessions):
             xs = np.arange(n_traverses)+ j*n_traverses+1
             ys = metric_array[j]
-            os, hs, _ = plot_oh_scatter_line(axes[k], ys=ys, xs=xs, scatter_colors=[axes_colors[k], axes_colors[k]],
-                                             line_color=None, format_xy=False, alpha=scatter_alpha,
-                                             scatter_zorder=scatter_zorder, **kwargs,)
+            if plot_scatter:
+                plot_oh_scatter_line(axes[k], ys=ys, xs=xs,
+                                     scatter_colors=[axes_colors[k], axes_colors[k]],
+                                     line_color=None, format_xy=False, alpha=ALPHA_FAINT,
+                                     scatter_zorder=scatter_zorder, **kwargs,)
             ays = averaging_func(ys, window_size=5, mode="valid")
-            # Explicit z-order: without it the line lands on the Line2D default of 2, which
-            # is below the markers' old Z_MARKER tier.
             axes[k].plot(xs[2:-2], ays, color=axes_colors[k], zorder=Z_DATA, **kwargs)
             axes[k].axvline(x=(j+1)*n_traverses+0.5, color="black", linestyle="--", linewidth=LW_HAIRLINE,
                             zorder=Z_REFERENCE)
 
     assert len(a_days) == n_sessions, f"Length of a_days {len(a_days)} must match number of sessions {n_sessions}"
     for i, day in enumerate(a_days):
-        ax.text((i+0.5)/len(a_days), 0.9, f"Day{day+1}", fontsize=TICK_SIZE,
+        ax.text((i+0.5)/len(a_days), 0.9, f"Day {day+1}", fontsize=TICK_SIZE,
             color="black", ha="center", va="center", transform=ax.transAxes, zorder=15)
     # format
-    ax.set_xlabel(f"First {n_traverses} {unit}s each day")
+    ax.set_xlabel(f"First {n_traverses} traverses each day")
     ax.set_xlim(0, n_sessions*n_traverses+1)
     for i, (a, loc) in enumerate(zip(axes, ["left", "right"])):
         a.set_ylabel(metric_names[i])
@@ -231,8 +71,9 @@ def plot_individual_memory(ax, metric_dict, averaging_func, a_days, axes_colors=
 
 
 # of different day ranges
-def plot_relative_memory(axes, ratio_dict, raw_dict, day_gaps=None, format_title=True,
-                           colordict=None, ylabel="Relative metric"):
+def plot_relative_memory(axes, ratio_dict, raw_dict=None, day_gaps=None, format_title=True,
+                           colordict=None, ylabel="Relative metric", plot_scatter=True,
+                           source_styles=None, label_map=None):
     """Plot per-genotype relative-memory ratios across day-gap ranges.
 
     For each day-gap range (one column of axes) and each genotype, draws the
@@ -248,20 +89,40 @@ def plot_relative_memory(axes, ratio_dict, raw_dict, day_gaps=None, format_title
         tuples, one per day-gap range. ``observed_ratio`` is the Day-N/Day-1
         metric ratio (dimensionless, [0, ~1.1]); ``low``/``high`` are the
         confidence-interval bounds.
-    raw_dict : dict[str, list of tuple]
+    raw_dict : dict[str, list of tuple], optional
         Maps genotype label to a list of ``(gap, raw_df)`` tuples, one per
         day-gap range. ``raw_df`` has a ``Day`` column (0-based; ``Day == 0``
         rows are excluded) and a ``SessionRatio`` column (dimensionless).
+        Required unless ``plot_scatter`` is False.
     day_gaps : list of tuple of int, optional
         Inclusive-exclusive day-gap ranges ``(start, end)``; defaults to
-        ``[(1, 2), (2, 8), (8, 61)]``. These are day numbers, not traverse
-        numbers (no C8 conversion).
+        ``[(1, 2), (2, 15), (15, 61)]``,
     format_title : bool, optional
-        If True, write the per-column gap titles ("Overnight", "N- to M-day Gap").
+        If True, write the per-column gap titles via
+        :func:`~manhattan_maze.plot_utils.gap_to_str` ("Overnight", "N–M-day gap") --
+        the same strings :func:`~manhattan_maze.plot_stats.plot_grouped_memory` uses,
+        wrapped onto two lines here to fit the narrow columns these panels are drawn in.
     colordict : dict[str, color], optional
         Maps genotype to plot color; defaults to ``genotype_colors``.
     ylabel : str, optional
         Y-axis label for the leftmost (visible-axis) column.
+    plot_scatter : bool, optional
+        If False, draw only the ratio and its confidence interval and omit the
+        per-session points, making ``raw_dict`` unnecessary. Mirrors the flag of
+        the same name on :func:`plot_individual_memory`; ``scripts/defense_plots.py``
+        uses it because at slide scale the jittered points crowd the CIs that are
+        the actual reading.
+    source_styles : dict[str, dict], optional
+        Maps a value of the raw frame's ``Genotype`` column to
+        :func:`plot_jittered_scatter` keyword arguments (``color`` / ``marker`` /
+        ``open_marker``). Used for a POOLED category whose rows record the source cohort
+        they came from rather than the group label, so the merged "Control"
+        group's points stay identifiable as Control or Wildtype while its ratio and CI are
+        estimated over the pooled sessions. Rows whose ``Genotype`` is not in the mapping
+        fall back to the category colour.
+    label_map : dict[str, str], optional
+        Maps a category to the string drawn on the x axis (e.g. a two-line wrap of a long
+        group name). Affects ticks only.
 
     Returns
     -------
@@ -275,7 +136,7 @@ def plot_relative_memory(axes, ratio_dict, raw_dict, day_gaps=None, format_title
     marks no change between days.
     """
     if day_gaps is None:
-        day_gaps = [(1, 2), (2, 8), (8, 61)]
+        day_gaps = [(1, 2), (2, 15), (15, 61)]
     # for each range of day gaps, determine the selected dataset.
 
     # check axes length
@@ -284,11 +145,41 @@ def plot_relative_memory(axes, ratio_dict, raw_dict, day_gaps=None, format_title
 
     if colordict is None:
         colordict = genotype_colors
+
+    def column_of(gap):
+        """Index of the axis that displays ``gap``.
+        """
+        return day_gaps.index(tuple(gap))
+
+    def raw_frame(cat, gap):
+        """Raw per-session frame for ``cat`` in ``gap``'s bin, or None if it has none."""
+        if raw_dict is None or cat not in raw_dict:
+            return None
+        for saved_gap, raw_df in raw_dict[cat]:
+            if tuple(saved_gap) == tuple(gap):
+                return raw_df
+        return None
+
+    def sole_source(cat, gap):
+        """The one source cohort behind category ``cat`` in ``gap``'s bin, else None.
+        """
+        if not source_styles:
+            return None
+        raw_df = raw_frame(cat, gap)
+        if raw_df is None:
+            return None
+        present = list(dict.fromkeys(raw_df[raw_df["Day"] != 0].get("Genotype", [])))
+        return present[0] if len(present) == 1 and present[0] in source_styles else None
+
+    drawn = {i: [] for i in range(len(axes))}
+
     for label_index, cat in enumerate(categories):
-        results = ratio_dict[cat]
-        color = colordict[cat]
-        for i, sub_result in enumerate(results):
+        for sub_result in ratio_dict[cat]:
             gap, observed_ratio, low, high = sub_result
+            i = column_of(gap)
+            drawn[i].append(cat)
+            only = sole_source(cat, gap)
+            color = source_styles[only]["color"] if only else colordict[cat]
             yerr = np.array([[observed_ratio - low], [high - observed_ratio]])
             # Plot errorbar with smaller caps
             axes[i].errorbar(label_index, observed_ratio, yerr=yerr, color=color, fmt="none", capsize=CAPSIZE, elinewidth=LW_HAIRLINE, zorder=5)
@@ -296,49 +187,54 @@ def plot_relative_memory(axes, ratio_dict, raw_dict, day_gaps=None, format_title
             center_linelength = 0.12
             axes[i].plot([label_index - center_linelength, label_index + center_linelength],
                         [observed_ratio, observed_ratio], color=color, linewidth=LW_DATA, zorder=6)
-            value_str = rf"{observed_ratio:.1g}$\pm${high - observed_ratio:.1g}"
-            # axes[i].text(label_index, high, value_str, va="bottom", color=color,
-                    # fontsize=TICK_SIZE, ha="center")
             # add raw data points
-            _, raw_df = raw_dict[cat][i] # find the correct day gap. first of the tuple is day gap
-            raw_ratios = raw_df[raw_df["Day"]!=0].SessionRatio.values
-            # plot scatter
-            plot_jittered_scatter(axes[i], label_index, raw_ratios, color)
-
-    if format_title:
-        add_panel_title(axes[0], "Overnight", fontsize=TICK_SIZE)
+            if plot_scatter:
+                assert raw_dict is not None, "raw_dict is required unless plot_scatter is False"
+                raw_df = raw_frame(cat, gap)  # matched on the gap tuple, not list position
+                assert raw_df is not None, f"no raw frame for {cat!r} at gap {tuple(gap)}"
+                post_gap = raw_df[raw_df["Day"] != 0]
+                styled = set(source_styles or {}) & set(post_gap.get("Genotype", []))
+                if not styled:
+                    plot_jittered_scatter(axes[i], label_index,
+                                          post_gap.SessionRatio.values, color)
+                else:
+                    for src in dict.fromkeys(post_gap["Genotype"].tolist()):
+                        style = source_styles.get(src, {"color": color})
+                        rows = post_gap[post_gap["Genotype"] == src]
+                        plot_jittered_scatter(axes[i], label_index, rows.SessionRatio.values,
+                                              color=style.get("color", color),
+                                              marker=style.get("marker", "o"),
+                                              open_marker=style.get("open_marker", False))
 
     for i, ax in enumerate(axes):
         ax.set_ylim([0, 1.1])
         ax.axhline(1, color="black", linestyle="--", linewidth=LW_HAIRLINE, zorder=Z_REFERENCE)
+        if format_title:
+            add_panel_title(ax, gap_to_str(day_gaps[i]).replace(" gap", "\ngap"),
+                            fontsize=TICK_SIZE)
+        ticks, tick_labels = [], []
+        for label_index, cat in enumerate(categories):
+            if cat not in drawn[i]:
+                continue
+            ticks.append(label_index)
+            tick_labels.append(sole_source(cat, day_gaps[i])
+                               or (label_map or {}).get(cat, cat))
+        ax.set_xticks(ticks)
+        ax.set_xticklabels(tick_labels)
+        ax.set_xlim([-0.4, len(categories) - 0.6])
         if i > 0:
-            gap = day_gaps[i]
             axes[i].yaxis.set_visible(False)
-            if format_title:
-                add_panel_title(axes[i], f"{gap[0]}- to {gap[1] - 1}-day Gap", fontsize=TICK_SIZE)
-            ax.set_xticks([0, 1])
-            ax.set_xticklabels(categories[:-1])
-            ax.set_xlim([-0.4, 1.4])
         else:
             ax.set_ylabel(ylabel)
-            # General over the number of categories (3 genotypes for the memory
-            # panels; 2 directions for the swap ratio) so xticks/labels always match.
-            ax.set_xticks(range(len(categories)))
-            ax.set_xticklabels(categories)
-            ax.set_xlim([-0.4, len(categories) - 0.6])
 
-
-# --- render halves of the Session/Bout plotting methods (see manhattan_maze.plot_data) ---
 
 def plot_bout_path(ax, path_df, mask, fig=None, noise=0.1, fig_size=(3, 3),
-                   cmap=None, linewidth=LW_TRAJECTORY, plot_colorbar=True, alpha=1.0,
+                   cmap=None, linewidth=LW_DATA, plot_colorbar=True, alpha=1.0,
                    plot_mask=True, color=None, plot_start_time=False, plot_duration=False,
                    plot_symbol=False, marker_size=MS_AREA_LARGE, marker_color="black", title=None):
     """
     Draw a bout's discrete cell path on the maze, coloured by progress through the bout.
 
-    Render half of :meth:`~manhattan_maze.trajectory.Bout.plot`; consumes
-    :func:`~manhattan_maze.plot_data.get_bout_path_data`.
 
     Parameters
     ----------
@@ -356,7 +252,7 @@ def plot_bout_path(ax, path_df, mask, fig=None, noise=0.1, fig_size=(3, 3),
         Size of the created figure when ``ax`` is None.
     cmap : matplotlib.colors.Colormap or None, default None
         Colormap for the path; None means ``viridis``.
-    linewidth : float, default 3
+    linewidth : float, default 1.0
         Path line width.
     plot_colorbar : bool, default True
         Draw a colorbar whose ticks are labelled with step counts.
@@ -420,20 +316,17 @@ def plot_bout_path(ax, path_df, mask, fig=None, noise=0.1, fig_size=(3, 3),
     if plot_symbol:
         if bout_type == "H-O":  # outbound: mark the Out port it reached
             port_pos = mask.out_pos
-            ax.scatter(port_pos[0] + 0.5, port_pos[1] + 0.5, marker="^", s=marker_size,
-                       color=marker_color, zorder=10)
+            ax.scatter(port_pos[0] + 0.5, port_pos[1] + 0.5, s=marker_size, zorder=10,
+                       **oh_marker_kwargs("outbound", marker_color))
         elif bout_type == "O-H":  # homebound: mark the Home port it reached
             port_pos = mask.home_pos
-            ax.scatter(port_pos[0] + 0.5, port_pos[1] + 0.5, marker="v", s=marker_size,
-                       color="white", linewidth=LW_DATA, edgecolor=marker_color, zorder=10)
+            ax.scatter(port_pos[0] + 0.5, port_pos[1] + 0.5, s=marker_size, zorder=10,
+                       **oh_marker_kwargs("homebound", marker_color))
 
     ax.set_aspect("equal", "box")
     ax.set_xlim(left=0, right=mask.size)
     if title is None:
         title = _bout_path_title(path_df, mask)
-    # Callers pass title="" to suppress the heading. set_title("") was a no-op; an empty
-    # ax.text is not -- zero width but a full line height, which it would claim in the
-    # axes' tight bbox and so shift the surrounding layout.
     if title:
         add_panel_title(ax, title)
 
@@ -550,11 +443,10 @@ def plot_reward_raster(ax, raster_df, y_loc, color="black", markersize=MS_AREA_L
     out_times = times_in_maze[raster_df["is_ho"].to_numpy(dtype=bool)]
     home_times = times_in_maze[raster_df["is_oh"].to_numpy(dtype=bool)]
 
-    out_scatter = ax.scatter(out_times, [y_loc + y_increment] * len(out_times), linewidths=LW_HAIRLINE,
-                             marker="^", s=markersize, color=color, label="Out reward")
-    home_scatter = ax.scatter(home_times, [y_loc - y_increment] * len(home_times), linewidths=LW_HAIRLINE,
-                              marker="v", s=markersize, color="white", edgecolor=color,
-                              label="Home reward")
+    out_scatter = ax.scatter(out_times, [y_loc + y_increment] * len(out_times), s=markersize,
+                             label="Out reward", **oh_marker_kwargs("outbound", color))
+    home_scatter = ax.scatter(home_times, [y_loc - y_increment] * len(home_times), s=markersize,
+                              label="Home reward", **oh_marker_kwargs("homebound", color))
     if plot_end:
         end_line = ax.plot([times_in_maze[-1], times_in_maze[-1]],
                            [y_loc - y_increment, y_loc + y_increment],
@@ -592,7 +484,7 @@ def plot_tile_distance(ax, dist_df, reference_frame=None, figsize=None, reward_c
         Shade each bout by type and annotate traverse numbers.
     bout_type_colors : dict or None, default None
         Bout-type to colour mapping; None uses
-        :data:`~manhattan_maze.plot_utils.bout_type_color_dict`.
+        :data:`~manhattan_maze.plot_constants.bout_type_color_dict`.
 
     Returns
     -------
@@ -779,8 +671,7 @@ def plot_speed_hist(ax, step_df, color, session_span_s, in_maze_end_s, bw=3, tm=
     return hist
 
 
-def plot_example_rasters_from_data(ax, raster_dfs, cmap=plt.cm.tab10, y_increment=0.1,
-                                  animal_names=None, markersize=MARKER_SIZE):
+def plot_example_rasters_from_data(ax, raster_dfs, cmap=plt.cm.tab10, y_increment=0.1, markersize=MARKER_SIZE):
     """
     Stack several sessions' reward rasters, one row per session.
 
@@ -798,8 +689,6 @@ def plot_example_rasters_from_data(ax, raster_dfs, cmap=plt.cm.tab10, y_incremen
         Per-session colours; a Colormap is sampled at integer indices.
     y_increment : float, default 0.1
         Vertical offset between the outbound and homebound sub-rows.
-    animal_names : sequence of str or None, default None
-        Y tick labels.  None leaves numeric ticks.
     markersize : float, default MARKER_SIZE
         Scatter marker size.
     """
@@ -818,9 +707,6 @@ def plot_example_rasters_from_data(ax, raster_dfs, cmap=plt.cm.tab10, y_incremen
     ax.set_xlim(left=0)
     ax.set_ylim(bottom=0.3, top=len(raster_dfs) + 0.3)
     ax.set_yticks(np.arange(len(raster_dfs)) + 1)
-    if animal_names is not None:
-        ax.set_yticklabels(animal_names)
-
     # merge the legend with the same name using handlertuples
     ax.legend(handles=[tuple(out_scatters), tuple(home_scatters), end_line],
               labels=["Out Reward", "Home Reward", "Session End"],

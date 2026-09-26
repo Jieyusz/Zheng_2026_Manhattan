@@ -7,11 +7,13 @@ import pandas as pd
 from scipy.optimize import curve_fit
 from scipy import stats
 
-__all__ = ['linear_func', 'exponential_func', 'late_performance_samples', 'exponential_tau_with_ci', '_piecewise_func_legacy', 'fit_linear_curve_with_ci', 'linear_curve_confidence_interval', 'get_generalized_ci', 'day_on_learning_rate_model', 'day_on_base_model', 'stats_summary_of_curve_fit', 'calculate_rss', 'calculate_aic']
+__all__ = ['linear_func', 'exponential_func', 'late_performance_samples', 'exponential_tau_with_ci', '_piecewise_func_legacy', 'fit_linear_curve_with_ci', 'get_generalized_ci', 'stats_summary_of_curve_fit', 'calculate_rss', 'calculate_aic']
 
 def linear_func(x, a, b):
     """
     Linear model for curve fitting: f(x) = -a*x + b.
+
+    Not called by the figure pipeline; used by ``notebooks/curve_fit_diagnostics.ipynb``.
 
     Parameters
     ----------
@@ -46,7 +48,7 @@ def exponential_func(b, D_infty, D_0, k):
     k : float
         Learning rate [1/traverse]. Characteristic time scale tau = 1/k.
         Stored as ``delta`` (δ) for duration fits and ``epsilon`` (ε) for
-        turn-error fits (manuscript notation; see docs/notation_guide.md).
+        turn-error fits (manuscript notation; see docs/manuscript_notation_audit.md).
 
     Returns
     -------
@@ -60,18 +62,13 @@ def exponential_func(b, D_infty, D_0, k):
     return D_infty + ((D_0 - D_infty) * np.exp(- k * (b - 1)))
 
 
-def late_performance_samples(params_df, param_names, t_late, func=exponential_func):
+def late_performance_samples(params_df, param_names, t_late):
     """
     Per-iteration fitted value at a late, in-range traverse — a data-anchored
     stand-in for the t→∞ asymptote.
 
-    The exponential's asymptote (``D_infty`` / ``E_infty``) is unidentifiable on
-    Day-2 re-exposure — the fit rails it to the physical floor because the slow
-    decay never converges within the observed traverses — so its Day-2/Day-1
-    ratio is meaningless and its bootstrap CI is severely right-skewed. Reading
-    the fitted curve *inside* the observed range instead (at ``t_late``) gives a
-    well-identified "late/settled performance" whose ratio has a near-symmetric
-    CI. Evaluating from the saved bootstrap param draws needs no refit.
+    The model is always :func:`exponential_func`; it is the production model for
+    both the duration and turn-error learning curves.
 
     Parameters
     ----------
@@ -79,14 +76,12 @@ def late_performance_samples(params_df, param_names, t_late, func=exponential_fu
         Bootstrap parameter draws with one column per name in ``param_names``
         (rows = iterations), e.g. a group's ``param_samples`` frame.
     param_names : sequence of str
-        The three fit-parameter names in ``func``'s argument order
+        The three fit-parameter names in :func:`exponential_func`'s argument order
         ``[asymptote, initial, rate]`` (e.g. ``["D_infty", "D_0", "delta"]``).
     t_late : float
         Traverse index at which to evaluate the curve; choose a value inside the
         observed range of every group being compared (e.g. the minimum observed
         max-traverse) so the value is interpolated, not extrapolated.
-    func : callable, default :func:`exponential_func`
-        Curve model ``func(b, asymptote, initial, rate)``.
 
     Returns
     -------
@@ -95,13 +90,15 @@ def late_performance_samples(params_df, param_names, t_late, func=exponential_fu
         (so it drops straight into :func:`bootstrap_ratio_ci`).
     """
     asymptote, initial, rate = param_names
-    return func(t_late, params_df[asymptote].to_numpy(),
-                params_df[initial].to_numpy(), params_df[rate].to_numpy())
+    return exponential_func(t_late, params_df[asymptote].to_numpy(),
+                            params_df[initial].to_numpy(), params_df[rate].to_numpy())
 
 
 def exponential_tau_with_ci(popt, pcov, n_observations):
     """
     Compute learning time constant tau and its 95% confidence interval.
+
+    Not called by the figure pipeline; used by ``notebooks/2602_supp_two_day_model_comparison.ipynb``.
 
     Applies the delta method to propagate uncertainty from the fitted rate
     constant k (``popt[2]``) to tau = 1/k.
@@ -146,10 +143,7 @@ def exponential_tau_with_ci(popt, pcov, n_observations):
 
 def _piecewise_func_legacy(b, e_infty, e0, alpha):
     """
-    Piecewise-linear turn-error model.  NOT used in manuscript analysis.
-
-    Retained for legacy comparison only. The publication pipeline uses
-    exponential_func for both duration and turn-error rate (R14).
+    Piecewise-linear turn-error model.  NOT used in manuscript analysis
 
     Parameters
     ----------
@@ -173,6 +167,8 @@ def _piecewise_func_legacy(b, e_infty, e0, alpha):
 def fit_linear_curve_with_ci(xs, ys):
     """
     Fit a linear model to data and return parameters with confidence intervals.
+
+    Not called by the figure pipeline; used by ``notebooks/curve_fit_diagnostics.ipynb``.
 
     Uses :func:`linear_func` (f(x) = -a*x + b) with non-negative parameter
     constraints.
@@ -211,39 +207,12 @@ def fit_linear_curve_with_ci(xs, ys):
     return popt, pcov, t, ci, std
 
 
-def linear_curve_confidence_interval(xs, popt, pcov, t):
-    """
-    Evaluate the pointwise 95% confidence band for a fitted linear curve.
-
-    Parameters
-    ----------
-    xs : array-like
-        X values at which to evaluate the confidence interval.
-    popt : array-like, shape (2,)
-        Fitted parameters [a, b] from :func:`fit_linear_curve_with_ci`.
-    pcov : np.ndarray, shape (2, 2)
-        Parameter covariance matrix.
-    t : float
-        Two-tailed t-critical value (from :func:`fit_linear_curve_with_ci`).
-
-    Returns
-    -------
-    y_fit : np.ndarray
-        Fitted curve values at ``xs``.
-    ci : tuple of (np.ndarray, np.ndarray)
-        (upper_bound, lower_bound) of the confidence band at each x in ``xs``.
-    """
-    y_fit = linear_func(xs, *popt)
-    # calculate the errors
-    jacobian = np.array([-xs, np.ones_like(xs)])
-    y_err = np.sqrt(np.diag(np.dot(jacobian.T, np.dot(pcov, jacobian))))  # standard deviation of the fitted curve
-    ci = (y_fit+y_err*t, y_fit-y_err*t)
-    return y_fit, ci
-
 
 def get_generalized_ci(model_func, x_grid, popt, pcov, n_observations, alpha=0.05):
     """
     Compute pointwise confidence intervals for any model via numerical Jacobian.
+
+    Not called by the figure pipeline; used by ``notebooks/2602_supp_two_day_model_comparison.ipynb``.
 
     Uses central-difference finite differences to approximate the Jacobian of
     ``model_func`` with respect to its parameters, then propagates covariance
@@ -300,91 +269,13 @@ def get_generalized_ci(model_func, x_grid, popt, pcov, n_observations, alpha=0.0
     return x_grid, y_mu - t_val * sigma_y, y_mu,  y_mu + t_val * sigma_y
 
 
-def day_on_learning_rate_model(x, D_infty, D_0, b_mask, k_base, b_day_k):
-    """
-    Exponential learning model where day modulates the learning rate k.
-
-    f(bout, day, mask) = D_infty + (D_0 + b_mask*mask - D_infty) *
-                         exp(-(k_base + b_day_k*(day-1)) * (bout-1))
-
-    Parameters
-    ----------
-    x : np.ndarray, shape (3, n)
-        Row 0 = bout index (1-based), row 1 = day index (1-based),
-        row 2 = mask index (int).
-    D_infty : float
-        Asymptotic performance level.
-    D_0 : float
-        Baseline at bout 1, day 1.
-    b_mask : float
-        Additive shift to the starting value per mask unit.
-    k_base : float
-        Base learning rate at day 1 [1/traverse].
-    b_day_k : float
-        Day-to-day change in learning rate.
-
-    Returns
-    -------
-    np.ndarray
-        Predicted metric value for each observation in ``x``.
-    """
-    assert x.shape[0] == 3, "x should have three rows: bout, day, and mask"
-    bout = x[0]
-    day = x[1]
-    mask = x[2]
-
-    # We still keep b_mask on the start if you think it affects baseline,
-    # but let's see how Day affects the Rate k.
-    current_start = D_0 + (b_mask * mask)
-
-    # The effective learning rate changes by day
-    effective_k = k_base + (b_day_k * (day-1))
-
-    return D_infty + (current_start - D_infty) * np.exp(-effective_k * (bout-1))
-
-
-def day_on_base_model(x, D_infty, D_0, b_mask, b_day, k):
-    """
-    Exponential learning model where day modulates the initial performance baseline.
-
-    f(bout, day, mask) = D_infty + (D_0 + b_mask*mask + b_day*(day-1) - D_infty) *
-                         exp(-k * (bout-1))
-
-    Parameters
-    ----------
-    x : np.ndarray, shape (3, n)
-        Row 0 = bout index (1-based), row 1 = day index (1-based),
-        row 2 = mask index (int).
-    D_infty : float
-        Asymptotic performance level.
-    D_0 : float
-        Baseline at bout 1, day 1.
-    b_mask : float
-        Additive shift to the starting value per mask unit.
-    b_day : float
-        Day-to-day additive shift to the starting value.
-    k : float
-        Learning rate [1/traverse].
-
-    Returns
-    -------
-    np.ndarray
-        Predicted metric value for each observation in ``x``.
-    """
-    assert x.shape[0] == 3, "x should have three rows: bout, day, and mask"
-    bout = x[0]
-    day = x[1]
-    mask = x[2]
-
-    # The baseline changes by day
-    current_start = D_0 + (b_mask * mask) + (b_day * (day-1))
-
-    return D_infty + (current_start - D_infty) * np.exp(-k * (bout-1))
 
 
 def stats_summary_of_curve_fit(y, popt, pcov, params_names=None, alpha=0.05, lower_bounds=None, upper_bounds=None, p0=None):
     """
     Summarise a curve fit with parameter estimates, SEs, CIs, and t-statistics.
+
+    Not called by the figure pipeline; used by the curve-fit diagnostic notebooks.
 
     Parameters
     ----------
@@ -446,6 +337,8 @@ def calculate_rss(func, x, y, popt):
     """
     Compute the residual sum of squares for a model.
 
+    Not called by the figure pipeline; used by the curve-fit diagnostic notebooks.
+
     Parameters
     ----------
     func : callable
@@ -470,6 +363,8 @@ def calculate_rss(func, x, y, popt):
 def calculate_aic(func, x, y, popt):
     """
     Compute the Akaike Information Criterion (AIC) for a model.
+
+    Not called by the figure pipeline; used by the curve-fit diagnostic notebooks.
 
     Parameters
     ----------

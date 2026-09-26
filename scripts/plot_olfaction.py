@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 from matplotlib.legend_handler import HandlerTuple
 
 import config
-config.set_plot_style()  # apply manuscript matplotlib style (R6)
+config.set_plot_style()  # apply manuscript matplotlib style
 
 save_path = config.parse_save_path()
 fig_width = 5
@@ -14,9 +14,6 @@ fig_height = 5.2
 
 ## data loading (eventually will use the same for all files);
 figure_data_dict = utils.load_all_figure_data()
-
-# The turn-error curves split into outbound (H->O) and homebound (O->H)
-# directions, each with its own colour and separately-fit learning curve.
 directions = [("outbound", "tab:red"), ("homebound", "tab:blue")]
 
 # Turn-error curve-fit bounds (Eq. 2); used for the direct least-squares central curve.
@@ -25,14 +22,7 @@ _err_p0, _err_lb, _err_ub = _err_spec[3], _err_spec[4], _err_spec[5]
 
 
 def ls_central_curve(bs, ds, x_grid):
-    """Least-squares exponential fit to the observed data, evaluated on ``x_grid``.
-
-    Used as the plotted central learning curve in place of the stored bootstrap
-    median-*of-parameters* curve. Taking each parameter's bootstrap median
-    independently can yield an incoherent curve when the rate parameter rails on
-    a small cohort (here post-swap homebound, n=8), leaving the central line below
-    the data; the direct fit tracks the population means. The bootstrap confidence
-    band is still drawn around this line.
+    """Least-squares exponential fit to the observed data, evaluated on ``x_grid``
 
     Parameters
     ----------
@@ -59,9 +49,6 @@ FIG = plt.figure(layout="constrained", figsize=(fig_width, fig_height))
 gs0 = FIG.add_gridspec(3, 1, hspace=0.05, height_ratios=[0.9, 0.9, 1])
 
 # === Row 1: swap-maze schematic + relative-error ratio (post-first / pre-first) ===
-# The ratio (per direction) contrasts each animal's post-swap first-10 turn error
-# with its own pre-swap first-10; ratio < 1 => savings/transfer across the swap.
-# Same raw-data method/style as plot_ac_mem_gen Panel C (plot_relative_memory).
 gs00 = gs0[0].subgridspec(1, 4, width_ratios=[1.2, 0.3, 1.2, 3.0], wspace=0.05)
 axes_a = [FIG.add_subplot(gs00[i]) for i in range(3)]
 plot_utils.plot_schematic_swap_maze(axes_a, add_text=False)
@@ -84,13 +71,13 @@ for condition, ax in zip(["Pre-swap", "Post-swap"], [ax_err_pre, ax_err_post]):
         x_grid, ci_lower, _central, ci_upper = bootstrap_curves
         # Central line = direct LS fit to the data (bootstrap band kept for the CI).
         central = ls_central_curve(bs, ds, x_grid)
-        plot_utils.plot_fitted_curve_and_confidence(ax, x_grid, ci_lower, central, ci_upper, color=color, linewidth=config.LW_EMPHASIS)
+        plot_utils.plot_fitted_curve_and_confidence(ax, x_grid, ci_lower, central, ci_upper, color=color, linewidth=config.LW_DATA)
         dir_handles.append(plot_utils.plot_direction_mean(
             ax, figure_data_dict[f"Wildtype {condition} turn error rate {direction}"], direction, color,
             markersize=config.MS_AREA_DEFAULT, plot_errorbar=True))
-    plot_utils.format_xs_ys(ax, utils.to_traverse_number(np.arange(20)), xlabel="Traverse #", ylabel="Turn error rate", ylim=0.5)
+    plot_utils.format_xs_ys(ax, utils.to_traverse_number(np.arange(20)), xlabel="Traverse #", ylabel="Turn error rate", ylim=config.ERROR_RATE_YLIM)
     # Chance level: the approach-conditioned turn error rate has an exact 0.5 chance.
-    ax.axhline(y=0.5, color="black", linestyle="--", linewidth=config.LW_HAIRLINE, zorder=config.Z_REFERENCE)
+    plot_utils.plot_chance_line(ax, config.TURN_ERROR_CHANCE)
     plot_utils.add_panel_title(ax, condition)
     if condition == "Post-swap":  # share the pre-swap y-axis
         ax.set_yticklabels([])
@@ -99,12 +86,7 @@ ax_err_post.legend(handles=dir_handles, labels=[d.capitalize() for d, _ in direc
                    loc="upper right", bbox_to_anchor=(1, 1), fontsize=plot_utils.TICK_SIZE)
 
 # === Row 3: reward raster of all O-A-A animals, aligned to the swap ===
-# Each animal's two Mask-A sessions share one row on the in-maze clock: the
-# pre-swap session runs in negative time (t=0 at the swap), the post-swap session
-# in positive time, so the vertical line at t=0 marks the entrance/exit swap.
 ax_raster = FIG.add_subplot(gs0[2])
-# The pre/post sessions are exported as flat per-bout tables (R8); the manifest's
-# `pair_idx` gives the shared raster row and `segment` says which side of the swap.
 swap_meta = figure_data_dict["Swap example bout meta"]
 swap_manifest = figure_data_dict["Swap example manifest"]
 pair_indices = sorted(swap_manifest["pair_idx"].unique())

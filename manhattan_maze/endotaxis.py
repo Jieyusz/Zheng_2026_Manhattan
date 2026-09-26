@@ -14,6 +14,7 @@ import numpy as np
 from manhattan_maze import plot_utils
 import matplotlib.pyplot as plt
 
+
 # Endotaxis learning parameters live in scripts/config.py
 # (config.ENDOTAXIS_LEARNING_PARAMETERS); callers pass them into Learn_Mouse_tr.
 
@@ -26,18 +27,14 @@ def remove_out_skirt(array):
     array -= (array > 10).astype(array.dtype) * 2
     return array
 
-def extract_corridor_seq(session, remove_skirt=True):
+def extract_corridor_seq(session):
     '''
     Input: session
-    Output: a list of corridor visits, in a sequence (remove outskirt)
+    Output: a list of corridor visits, in a sequence, with the outskirt removed
     '''
-    # remove the first corridor as it's the same as the previous bout
     corridors = session.concat_corridors_df().corridor.to_numpy(copy=True)
     # convert the corridors based on the 9x9 mask
-    if not remove_skirt:
-        return corridors
-    else:
-        return remove_out_skirt(corridors)
+    return remove_out_skirt(corridors)
 
 def map_lin(M,ga):
     '''
@@ -123,23 +120,7 @@ def Learn_Mouse_tr(A, P, ga,th,al,de,bi=False, goal=13):
     return Ns,Ms,Gs
 
 def analytic_endotaxis_step(n_positions, n_traverses, chance=0.5, dead_end_last=False):
-    """Closed-form endotaxis error prediction: the synchronized one-step drop.
-
-    The map-based analogue of :func:`manhattan_maze.rl_model.analytic_rl_staircase`, and
-    the curve drawn in the endotaxis column of ``plot_error_propagation_supp.py`` (computed
-    inline there — this is a parameter-free analytic function, not a figure-data cache).
-
-    Endotaxis gets the SAME no-signal treatment as the model-free Q-agent: before the first
-    reward there is no goal signal, so every readout is a random walk -> ``chance`` at every
-    position on traverse 1 (column 0), identical to the RL staircase's first column. But
-    endotaxis learns the whole graph MAP from movement, and one exploratory traverse covers
-    every corridor of the (linear) Mask-A path, so a single reward then tags the goal and the
-    gradient is correct at EVERY position at once: ``0`` from traverse 2 onward, all positions
-    together (not the back-to-front frontier of the RL staircase). Direction-independent.
-
-    Verified against the endotaxis simulation (:func:`random_walk_complete` +
-    :func:`Learn_Mouse_tr` + :func:`endo_gradient_walk`) on the committed Mask-A geometry in
-    ``tests/test_endotaxis_error_propagation.py``.
+    """Closed-form endotaxis error prediction: the synchronized one-step drop
 
     Parameters
     ----------
@@ -171,7 +152,7 @@ def random_walk_complete(A, start, seed=0):
     """Random walk that ends once every directed edge of ``A`` has been covered.
 
     Adapted from the original Endotaxis implementation by Markus Meister
-    (``RandomWalkComplete``, https://github.com/markusmeister/Endotaxis-2023); modified for
+    (``RandomWalkComplete``, https://github.com/markusmeister/Endotaxis-2023; modified for
     this repo to draw from a local ``numpy.random.Generator`` (``default_rng``) instead of the
     global ``np.random.seed``. This is the pre-reward EXPLORATION whose length (it must cover
     every edge) guarantees one traverse wires the full endotaxis map. VERIFICATION-ONLY: it
@@ -193,19 +174,18 @@ def random_walk_complete(A, start, seed=0):
     return path
 
 
-def endo_gradient_walk(A, signal, start, goal, max_steps=500):
-    """Noiseless gradient navigation on a learned goal signal (VERIFICATION-ONLY).
+#: Hard cap on :func:`endo_gradient_walk` iterations -- a goal signal with no usable
+#: gradient would otherwise loop forever.  Far above any real corridor-graph path.
+_GRADIENT_WALK_STEP_CAP = 500
 
-    Steps to the neighbour with the highest goal signal (any positive gradient is used -- no
-    noise), never immediately reversing unless the node is a dead end. This is the
-    deterministic, no-noise analogue of Meister's ``Steps`` readout for a graph with cycles
-    (a pure argmax can 2-cycle at a plateau; the no-U-turn rule resolves it). Returns the
-    visited corridor sequence; used to validate :func:`analytic_endotaxis_step`.
+
+def endo_gradient_walk(A, signal, start, goal):
+    """Noiseless gradient navigation on a learned goal signal
     """
     A = np.asarray(A, dtype=float)
     neighbors = [np.nonzero(a == 1)[0] for a in A.T]
     p, prev, path = int(start), -1, [int(start)]
-    for _ in range(max_steps):
+    for _ in range(_GRADIENT_WALK_STEP_CAP):
         if p == goal:
             break
         nb = neighbors[p]
@@ -215,33 +195,25 @@ def endo_gradient_walk(A, signal, start, goal, max_steps=500):
     return np.asarray(path)
 
 
-def draw_walk(axes, Ps, Ss, start_time=0, end_time=None, cmap="plasma", start_corr=None, end_corr=None):
+def draw_walk(axes, Ps, Ss, end_time=None, end_corr=None):
     """
     plot_yl: plot the marker points
     """
 
     if end_time is None:
         end_time = len(Ps)
-    Ps1=Ps[start_time:end_time]
-    Ss1=Ss[start_time:end_time]
-    if start_corr is None:
-        start_corr=Ps1[0]
+    Ps1=Ps[:end_time]
+    Ss1=Ss[:end_time]
+    start_corr=Ps1[0]
     if end_corr is None:
         end_corr=Ps1[-1]
-    # set nan value to be black. .copy() matters: plt.get_cmap returns the *registered*
-    # colormap object when handed a Colormap (rather than a name), so set_bad would mutate
-    # the global instance for the rest of the process -- every later panel drawn with that
-    # colormap would inherit a black bad-value. Copying keeps the change local.
-    new_cmap = plt.get_cmap(cmap).copy()
+    new_cmap = plt.get_cmap("plasma").copy()
     new_cmap.set_bad(color="black")
     Ss1 = np.array(Ss1)
     masked_signal = np.ma.masked_where(np.abs(Ss1-np.log(0.1))<1e-5, Ss1)
 
     axes[0].imshow(masked_signal, interpolation='nearest',aspect='auto', cmap=new_cmap, )
     axes[0].scatter(Ps1, np.arange(len(Ps1)), color="white", s=1)
-    # color the "Bouts" strip (axes[-1]) by bout type; the caller draws any step-index
-    # markers on the walk itself (axes[0]).
-    # find when it hits the start and goal corridor to color sortie and traverses
     h_indices = np.where(Ps1==start_corr)[0]
     o_indices = np.where(Ps1==end_corr)[0]
     plot_utils.color_bouts_from_indices(axes[-1], h_indices, o_indices)
@@ -260,18 +232,3 @@ def format_d_corridor_order_ticks(ax,):
     ax.set_xticks([0, 8, 17])
     ax.set_xticklabels(["Home", "Bottleneck",
                         "Out"])
-
-def expand_signal(S):
-    return np.array([S[-1]]+list(S)+[S[0]])
-
-def draw_goal(ax,i, Ss, plot_shortest=False, shortest_indices=None, cmap="plasma", markersize=8):
-    n=len(Ss[i])
-    ax.plot(range(n),Ss[i], c="black", linewidth=1, zorder=0)
-    ax.scatter(range(n), Ss[i], c=Ss[i], cmap=cmap, s=markersize, zorder=5, )
-    ax.set_xlabel("Corridor")
-    ax.set_ylabel("Goal (log)")
-    ax.set_xlim(-0.5,n-0.5)
-    ax.set_ylim(bottom=Ss[i].min(), top=Ss[i].max())
-    if plot_shortest:
-        assert shortest_indices is not None, "Must input shortest path indices"
-        ax.scatter(shortest_indices, Ss[i, shortest_indices], edgecolor="red", facecolor="None", zorder=10, linewidth=0.5, label="Shortest path", s=markersize)

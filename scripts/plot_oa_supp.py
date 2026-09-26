@@ -3,7 +3,7 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 import numpy as np
 import config
-config.set_plot_style()  # apply manuscript matplotlib style (R6)
+config.set_plot_style()  # apply manuscript matplotlib style
 save_path = config.parse_save_path()
 fig_width = 5.8
 fig_height = 5.5
@@ -27,8 +27,6 @@ ax_inset = FIG.add_subplot(gs00[1])
 img = plt.imread(f"{config.DATA_DIR}/Top_view_labeled.png")
 ax_inset.imshow(img[int(y_min):int(y_min + height), int(x_min):int(x_min + width)], aspect="equal")
 ax_inset.axis("off")
-# red dashed frame around the zoomed mouse, echoing the zoom box drawn on the full photo (panel A).
-# inset coords are local to the crop (x: 0..width, y: 0..height); the pixel-edge extent is [-0.5, size-0.5].
 ax_inset.add_patch(Rectangle((-0.5, -0.5), width, height, linewidth=config.LW_HAIRLINE, edgecolor="red",
                              facecolor="none", linestyle="--", clip_on=False))
 ax_inset.margins(0)
@@ -37,11 +35,7 @@ ax_a.add_patch(rect)
 
 # Panel B: Mask O top view + illustrative Home/Out colorbar + P10 corridor graph + tile graph
 ax_b = FIG.add_subplot(gs00[2])
-# draw the path without the built-in H/O labels (plot_ho=False); the big FONT_SIZE glyphs would land on
-# top of the corridor tick labels in this narrow panel, so we place H/O ourselves clear of that lane
 _, lc = mask.plot_with_shortest_path(ax_b, plot_ho=False, holes_list=None)
-# stretch the path's viridis coloring across the full purple->yellow range so the top-view path matches
-# the tile-graph turn arrows below (plot_tile_path_graph uses viridis 0..1); default norm stops short of yellow
 lc.set_norm(plt.Normalize(0, len(lc.get_array()) - 1))
 for i in range(11):  # corridor index labels 0-10, centered on each tile (i+0.5) so each aligns with its
     # corridor and sits just outside the grid rather than on the grid lines
@@ -63,7 +57,6 @@ ax_d = FIG.add_subplot(gs00[4])
 plot_utils.plot_hole_decision_schematic(ax_d, linewidth=config.LW_HAIRLINE)  # H/O labels sit at the arrow ends (see plot_schematics)
 
 # === Row 2: D Mask O reward intervals, E Mask A reward intervals, F Mask A example speed ===
-# Panel order follows the Results narrative (reward intervals before speed); see docs/figure_panel_audit.md.
 gs10 = gs0[1].subgridspec(1, 3, width_ratios=[1, 1, 1])
 # Panel D: Mask O reward intervals
 ax_o_int = FIG.add_subplot(gs10[0])
@@ -78,7 +71,7 @@ plot_utils.plot_array_data(ax_int, interval_array, stats_type="mean", scatter_co
                            line_color=plot_utils.mask_colors["A"], plot_shade=True, connect_scatters=True, ylim=20 * 60)
 # Panel F: example-session speed profile (Mask A)
 ax_speed = FIG.add_subplot(gs10[2])
-# Step times are derived from the exported tile rows (R8); binning stays a panel choice.
+# Step times are derived from the exported tile rows; binning stays a panel choice.
 example_tiles = figure_data_dict["Mask A example tile steps"]
 example_manifest = figure_data_dict["Mask A example manifest"]
 speed_row = example_manifest[example_manifest.example == config.MASK_A_EXAMPLE_ID].iloc[0]
@@ -86,9 +79,6 @@ plot_utils.plot_speed_hist(
     ax_speed, utils.derive_step_times(example_tiles[example_tiles.example == config.MASK_A_EXAMPLE_ID],
                                      speed_row.fps),
     plot_utils.mask_colors["A"], session_span_s=speed_row.session_span_s,
-    # bw/tm in SECONDS. 3-minute bins, matching the caption and plot_d_supp.py's
-    # sibling panel; in_maze_end_s (~91 min here) clamps tm, so the panel spans the
-    # whole in-maze session.
     in_maze_end_s=speed_row.in_maze_end_s, bw=60 * 3, tm=120 * 60)
 
 # === Row 3: G Mask A group traverse speed, H Mask A sortie counts, I first-journey forward bias ===
@@ -107,12 +97,7 @@ plot_utils.plot_array_data(ax_sorties, sortie_array, stats_type="mean", scatter_
                            line_color=plot_utils.mask_colors["A"], plot_shade=True, connect_scatters=True,
                            ylabel="N(sorties)", ylim=30)
 
-# Panel I: empirical forward bias beta_hat over the merged first journey (Mask A). Reversal-based estimator
-# (eq:betahat); dashed black = the memoryless random walker (beta=0.5). Cohort mean +/- SE, computed in
-# gen_wildtype_two_day_data.py from one 20%-of-journey window per point, with the window as the only
-# smoothing (no moving average on top). Only fully-supported positions are reported (mode="valid", as for
-# the smoothed lines of fig:ac_mem_gen A), so the line runs x=0.118..0.882 inside the 0-1 journey axis
-# rather than reaching the ends on half-width windows.
+# Panel I: empirical forward bias beta_hat over the merged first journey (Mask A)
 ax_beta = FIG.add_subplot(gs20[2])
 bx, bmean, bse = figure_data_dict["Wildtype A first journey forward bias"]
 ok = ~np.isnan(bmean)
@@ -127,7 +112,7 @@ ax_beta.set_ylabel(r"Forward bias $\hat{\beta}$")
 ax_beta.legend(loc="upper left", fontsize=plot_utils.TICK_SIZE)
 
 plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.49, 0.99), (0.76, 0.99),
-                                   (0.01, 0.65), (0.34, 0.65), (0.67, 0.65),
-                                   (0.01, 0.32), (0.34, 0.32), (0.67, 0.32)])
+                                   (0.01, 0.65), (0.34, 0.65), (0.68, 0.65),
+                                   (0.01, 0.32), (0.34, 0.32), (0.68, 0.32)])
 
 config.save_figure(FIG, "oa_supp.pdf", save_path)

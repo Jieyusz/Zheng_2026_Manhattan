@@ -8,7 +8,7 @@ import os
 from copy import deepcopy
 import sys
 from manhattan_maze import utils
-from manhattan_maze.mask import Mask, MaskDSpecial
+from manhattan_maze.mask import Mask
 from manhattan_maze.trajectory import Trajectory
 
 # Grid dimension of one floor; all tile/corridor indices scale with this. Default
@@ -24,7 +24,7 @@ class DataLoader:
     """
 
     def __init__(self, data_dir="./data", # data directory
-                 metadata_filename="manhattan_metadata_published.csv", # metadata file name (default path in data_dir)
+                 metadata_filename="manhattan_metadata_wildtype.csv", # metadata file name (default path in data_dir)
                  metadata_indices=None, # indices of the metadata to use, if None, use all
                  mask_names=('O', 'A', 'AO', 'A_flipped', 'B', 'C', 'C_flipped', 'D', 'D_flipped', 'E', 'DT', 'F'), # names of the masks to use, the default sets of all
                  mask_filename_template="masks/holes_{name}.npy", # template for the mask filenames
@@ -42,7 +42,6 @@ class DataLoader:
                  manual_fixes=None, # if True, apply manual fixes to the trajectories, default is None
                  use_cache=True, # if True, use the cache to load trajectories (processed files in the local directory), default is True
                  exclude_HtM=True, # if True, exclude the HtM cells (home to maze) from the trajectory processing, default is False (fixing the last tile problem)
-                 version=None, # DEPRECATED/IGNORED: only one processing method remains (was "v1"). Accepted for back-compat; remove from callers in Step 6.
                  check_out=None, # file to write the checks to, if None, do not write to file
                  manual_out=None, # file to write the manual fixes to, if None, do not write to file
                  home_coordinates = (0, 5, 0),  # home cell for the trajectory segmentation
@@ -60,10 +59,8 @@ class DataLoader:
         Parameters
         ----------
         data_dir : str
-            Root data directory. The loader expects ``masks/``, ``trajectories/``,
-            ``rewards/``, ``verified_room_status/`` and the metadata CSV; only
-            ``masks/`` and the metadata CSV are distributed with this repository
-            (see ``docs/data_contracts.md``).
+            Root data directory containing ``masks/``, ``trajectories/``,
+            ``rewards/``, ``verified_room_status/`` and the metadata CSV.
         FPS : int, default 30
             Frames per second; sets the frame→**seconds** conversion for all
             durations and reward intervals.
@@ -77,15 +74,6 @@ class DataLoader:
             Remove Home-to-Maze cells before segmentation (standard processing).
         mask_size : int, default MAZE_SIZE (11)
             Maze grid dimension (11); drives all tile/corridor indices.
-        version : optional
-            DEPRECATED and ignored — a single processing method remains.
-
-        Notes
-        -----
-        Construction eagerly reads the metadata, room-status, mask-label,
-        session-timestamp and reward index files for every nickname, and loads
-        all masks. Trajectories themselves are loaded lazily via ``self[nn]``.
-        See ``docs/data_contracts.md`` for the schema of each input.
         """
         self.data_dir = data_dir
         self.metadata_filename = metadata_filename
@@ -155,6 +143,8 @@ class DataLoader:
     def get_nicknames(self):
         """
         Return the experiment nicknames available in the loaded metadata.
+
+        Not called by the figure pipeline; it is the documented way to enumerate valid ``DataLoader[nn]`` keys interactively.
 
         Returns
         -------
@@ -314,14 +304,14 @@ class DataLoader:
         Returns
         -------
         pandas.DataFrame
-            The ``raw_trajectory_df`` with at
+            The ``raw_trajectory_df`` (schema in data contract §1) with at
             least the ``cell`` and ``frame`` columns; ``frame`` is the absolute
             video frame index. The pickle is read without schema validation.
         """
         filepath = self.raw_trajectory_files[nn]
         return pd.read_pickle(filepath)
 
-    def _generate_processed_trajectory(self, nn, maze_water_port=None, cage_entrance_cell=None):
+    def _generate_processed_trajectory(self, nn):
         """
         Segment and quality-control one experiment's raw trajectory into bouts.
 
@@ -329,24 +319,15 @@ class DataLoader:
         ----------
         nn : str
             Experiment nickname (e.g. ``"Z9_t1"``).
-        maze_water_port : str or None
-            Out/reward port cell label in ``"col-row"`` format. Defaults to the
-            loader's ``out_str``.
-        cage_entrance_cell : str or None
-            Home/cage entrance cell label in ``"col-row"`` format. Defaults to
-            the loader's ``home_str``.
 
         Returns
         -------
         list of list of pandas.DataFrame
             ``processed_bout_df_list``: one inner list per session, each holding
-            the session's bout DataFrames (schema as in data contract §3).
+            the session's bout DataFrames (schema as in data contract §2-3).
         """
-        if maze_water_port is None:
-            #
-            maze_water_port = self.out_str # a bit different from the out_str
-        if cage_entrance_cell is None:
-            cage_entrance_cell = self.home_str
+        maze_water_port = self.out_str # a bit different from the out_str
+        cage_entrance_cell = self.home_str
 
         raw_trajectory = self._load_raw_trajectory(nn)
         sessions_in_exp = []
@@ -428,17 +409,6 @@ class DataLoader:
         -------
         list of list of pandas.DataFrame
             Bouts after all automated and manual fixes have been applied.
-
-        Notes
-        -----
-        The step order is LOAD-BEARING and must run in exactly this sequence:
-        empty -> missed segmentation -> manual bout fixes -> endpoint/first-and-
-        last coords -> coords -> interpolation -> jumps -> repeated -> edge tiles
-        -> manual tile fixes. Earlier steps establish invariants the later ones
-        rely on (e.g. empty/short bouts removed before alternation and duration
-        checks). Manual bout fixes run before manual tile fixes, and manual
-        coord fixes are applied last so their indices reference positions after
-        all automated fixes. See ``docs/data_contracts.md`` §3.
         """
 
         print(f"Checking experiment {nn}", file=self.check_out)
@@ -476,48 +446,6 @@ class DataLoader:
             print(f"Experiment {nn} checks completed", file=self.check_out, flush=True)
 
         return bout_df_list
-
-    @staticmethod
-    def _all_turns_correct(bout, holes_list):
-        """
-        Test whether every turn in a bout is geometrically valid.
-
-        A turn is valid only if it is a straight run (same corridor) or a 90-
-        degree turn that occurs at a hole; diagonal moves are always invalid.
-        Both ``prev->curr`` and ``curr->post`` transitions are inspected to
-        enforce corridor continuity.
-
-        Parameters
-        ----------
-        bout : pandas.DataFrame
-            A single ``bout_df`` with a ``discrete_loc`` column of ``(col, row)``
-            tuples.
-        holes_list : list of tuple of int
-            Valid hole coordinates ``(col, row)`` where turns are allowed.
-
-        Returns
-        -------
-        bool
-            ``True`` if all turns are valid, ``False`` on the first diagonal
-            move or turn not at a hole.
-        """
-        for ix in range(1, len(bout) - 1):
-            coords_seq = bout["discrete_loc"]
-            prev, curr, post = (
-                coords_seq[ix - 1],
-                coords_seq[ix],
-                coords_seq[ix + 1],
-            )
-
-            # Turn error: Turn not at a hole (only if both transitions are valid)
-            if utils.same_corridor([prev, curr, post]):
-                continue
-            elif utils.is_diagonal(prev, curr): #only compare with pre to avoid double records
-                return False
-            elif utils.is_turn(prev, curr, post) and curr not in holes_list:
-                return False
-        
-        return True
 
     @staticmethod
     def _get_incorrect_turns(bout, holes_list):
@@ -1006,7 +934,7 @@ class DataLoader:
         return new_bout_list
 
 
-    def _check_long_last_coords(self, bout_df_list, threshold=2):
+    def _check_long_last_coords(self, bout_df_list):
         """
         Trim an over-long final tile to the previous tile's duration.
 
@@ -1019,8 +947,6 @@ class DataLoader:
         ----------
         bout_df_list : list of list of pandas.DataFrame
             Sessions, each a list of ``bout_df``.
-        threshold : int, default 2
-            Duration-ratio threshold above which the final tile is trimmed.
 
         Returns
         -------
@@ -1033,6 +959,7 @@ class DataLoader:
         AssertionError
             If any bout has length <= 1 (short bouts must already be removed).
         """
+        threshold = 2   # tiles: a longer first/last run is a segmentation error, not a real visit
         new_bout_list = deepcopy(bout_df_list)
         for session_idx, session in enumerate(bout_df_list):
             for bout_idx, bout in enumerate(session):
@@ -1051,7 +978,7 @@ class DataLoader:
                                                               "out_frame": prev_tile['out_frame'] + prev_duration})
         return new_bout_list if self.automated_fixes else bout_df_list
 
-    def _check_long_first_coords(self, bout_df_list, threshold=2):
+    def _check_long_first_coords(self, bout_df_list):
         """
         Trim an over-long first tile to the second tile's duration.
 
@@ -1064,8 +991,6 @@ class DataLoader:
         ----------
         bout_df_list : list of list of pandas.DataFrame
             Sessions, each a list of ``bout_df``.
-        threshold : int, default 2
-            Duration-ratio threshold above which the first tile is trimmed.
 
         Returns
         -------
@@ -1078,6 +1003,7 @@ class DataLoader:
         AssertionError
             If any bout has length <= 1 (short bouts must already be removed).
         """
+        threshold = 2   # tiles: a longer first/last run is a segmentation error, not a real visit
         new_bout_list = deepcopy(bout_df_list)
         for session_idx, session in enumerate(bout_df_list):
             for bout_idx, bout in enumerate(session):
@@ -1097,7 +1023,7 @@ class DataLoader:
         return new_bout_list if self.automated_fixes else bout_df_list
 
 
-    def _check_no_empty_bouts(self, bout_df_list, min_length=3):
+    def _check_no_empty_bouts(self, bout_df_list):
         """
         Drop bouts shorter than the minimum tile count.
 
@@ -1105,9 +1031,6 @@ class DataLoader:
         ----------
         bout_df_list : list of list of pandas.DataFrame
             Sessions, each a list of ``bout_df``.
-        min_length : int, default 3
-            Minimum number of rows (tiles) for a bout to be kept; a valid bout
-            has >= 3 rows (data contract §3).
 
         Returns
         -------
@@ -1116,6 +1039,7 @@ class DataLoader:
             ``automated_fixes`` is ``False``.
         """
         # If automated fixes are off, return the original list immediately
+        min_length = 3   # tiles: shorter runs cannot contain a real home->out traverse
         new_bout_list = []
 
         for s_idx, session in enumerate(bout_df_list):
@@ -1155,7 +1079,7 @@ class DataLoader:
             return False
         return True
 
-    def _check_first_and_last_coords(self, bout_df_list, error_list=None):
+    def _check_first_and_last_coords(self, bout_df_list):
         """
         Extend each bout so its first and last tiles are ports.
 
@@ -1169,9 +1093,6 @@ class DataLoader:
         ----------
         bout_df_list : list of list of pandas.DataFrame
             Sessions, each a list of ``bout_df``.
-        error_list : list, optional
-            Mutable list to append endpoint-fix failures to. If ``None``, a
-            fresh list is used.
 
         Returns
         -------
@@ -1179,8 +1100,7 @@ class DataLoader:
             Sessions with endpoints extended to ports. Returned unchanged when
             ``automated_fixes`` is ``False``.
         """
-        if error_list is None:
-            error_list = []
+        error_list = []
 
         new_bout_list = []
 
@@ -1322,7 +1242,7 @@ class DataLoader:
               f"between tiles {tile_idx - 1} {prev_tile} and {tile_idx} {curr_tile}",
               file=self.check_out)
 
-    def _check_skipped_coords(self, bout_df_list, min_length=3):
+    def _check_skipped_coords(self, bout_df_list):
         """
         Interpolate straight-line gaps (teleports) between consecutive tiles.
 
@@ -1336,8 +1256,6 @@ class DataLoader:
         ----------
         bout_df_list : list of list of pandas.DataFrame
             Sessions, each a list of ``bout_df``.
-        min_length : int, default 3
-            Bouts shorter than this are dropped (a valid bout has >= 3 rows).
 
         Returns
         -------
@@ -1345,6 +1263,7 @@ class DataLoader:
             Sessions with single-axis gaps interpolated. Returned unchanged when
             ``automated_fixes`` is ``False``.
         """
+        min_length = 3   # tiles: shorter runs cannot contain a real home->out traverse
         new_bout_list = []  # Rebuilding the session list from scratch for speed
 
         for session_idx, session in enumerate(bout_df_list):
@@ -1561,8 +1480,6 @@ class DataLoader:
                 last_non_empty_bout = bout
                 last_bout_idx = b_idx
 
-        # Note: Since this is a validation function (not modifying data),
-        # we simply return the original tiles.
         return bout_df_list
 
     def _apply_manual_bout_fixes(self, nn, tiles):
@@ -1588,14 +1505,8 @@ class DataLoader:
         list of list of pandas.DataFrame
             Tiles after bout-level manual fixes.
 
-        Notes
-        -----
-        Bout indices in ``manual_fixes.json`` reference positions AFTER all
-        prior fixes in the same list have been applied.
         """
-        # manual_fixes is None when no fix file was supplied (see the constructor's
-        # manual_fixes_path docstring) -- nothing to apply.
-        if not self.manual_fixes or nn not in self.manual_fixes:
+        if nn not in self.manual_fixes:
             return tiles
 
         exp_fixes = self.manual_fixes[nn]
@@ -1646,16 +1557,8 @@ class DataLoader:
         list of list of pandas.DataFrame
             Tiles after tile-level manual fixes.
 
-        Notes
-        -----
-        Tile indices in ``manual_fixes.json`` reference positions AFTER all
-        prior fixes in the same list have been applied; this method is invoked
-        last in :meth:`_apply_fixes` so indices are relative to the fully
-        automated-fixed bouts.
         """
-        # manual_fixes is None when no fix file was supplied (see the constructor's
-        # manual_fixes_path docstring) -- nothing to apply.
-        if not self.manual_fixes or nn not in self.manual_fixes:
+        if nn not in self.manual_fixes:
             return tiles
 
         exp_fixes = self.manual_fixes[nn]
@@ -1917,7 +1820,7 @@ class DataLoader:
         Returns
         -------
         pandas.DataFrame
-            ``reward_df`` with columns ``rwd_1``
+            ``reward_df`` (schema in data contract §9) with columns ``rwd_1``
             (int frame of the trigger LED) and ``rwd_2`` (float frame of the
             consumption LED, or NaN); frames are absolute video frames. An empty
             DataFrame is returned if no reward file is found.
@@ -1950,7 +1853,7 @@ class DataLoader:
         Returns
         -------
         pandas.DataFrame
-            ``room_status_df`` with ``Status``,
+            ``room_status_df`` (schema in data contract §8) with ``Status``,
             ``Start_frame`` and ``End_frame`` columns; frames are absolute video
             frames.
         """
@@ -1986,47 +1889,6 @@ class DataLoader:
         mask_labels = mask_labels.strip('][').split(', ')
         return mask_labels
 
-    def _validate_rwd_df(self, nn):
-        """
-        Validate the reward DataFrame's structure and ordering.
-
-        Checks that ``len(rwd_1) - len(rwd_2) <= 1`` (at most one trigger
-        without a matching consumption, and never more consumptions than
-        triggers) and that for every paired reward ``rwd_2[k] > rwd_1[k]``
-        (consumption follows trigger). Frames are absolute video frames.
-
-        Parameters
-        ----------
-        nn : str
-            Experiment nickname.
-
-        Returns
-        -------
-        str or None
-            The nickname ``nn`` if the reward data is empty or fails a check
-            (i.e. it is flagged as problematic), otherwise ``None``.
-        """
-        rwd_df = self._get_reward_df(nn)
-        if rwd_df.empty:
-            print(f"No reward files for {nn}")
-            return nn
-        # find the ones with column length difference > 1
-        n_rwd1 = len(rwd_df.rwd_1)
-        n_rwd2 = len(rwd_df.rwd_2)
-        rwd1_time = rwd_df.rwd_1.to_numpy()
-        rwd2_time = rwd_df.rwd_2.to_numpy()
-        if n_rwd1 - n_rwd2 > 1 or n_rwd2 > n_rwd1:
-            print(f"Reward numbers for {nn} are not correct: reward 1 {n_rwd1}, reward 2 {n_rwd2}")
-            return nn
-        # check if any reward 1 is earlier than reward 2:
-        n_rwds = min(n_rwd1, n_rwd2)
-        rwd_differences = rwd2_time[:n_rwds] - rwd1_time[:n_rwds]
-        if np.any(rwd_differences < 0):
-            print(f"{nn} reward time differences have problems")
-            return nn
-        else:
-            return None
-
     def _get_session_timestamps(self, nn):
         """
         Build the per-session (mask label, frame range) list for segmentation.
@@ -2050,7 +1912,7 @@ class DataLoader:
         ------
         ValueError
             If the number of mask labels does not equal the number of
-            ``"Configuration"`` rows in the room-status file.
+            ``"Configuration"`` rows in the room-status file (data contract §8).
         """
         mask_labels = self._mask_labels[nn]
         room_status_df = self._room_status[nn]
@@ -2099,9 +1961,8 @@ class DataLoader:
 
         Loads ``masks/holes_{name}.npy`` and builds the maze geometry/graph,
         propagating the loader's ``mask_size``, ``home_coordinates`` and
-        ``out_coordinates``. Masks ``"D"`` and ``"D_flipped"`` use the
-        :class:`MaskDSpecial` subclass to attach Mask-D special annotations;
-        all others use :class:`Mask`.
+        ``out_coordinates``. Every mask is a plain :class:`Mask`; mask-specific behaviour
+        (such as the Mask-D adjusted-Jaccard correction) is keyed off ``mask_name``.
 
         Parameters
         ----------
@@ -2115,5 +1976,5 @@ class DataLoader:
         """
         mask_filename = self.mask_filename_template.format(name=mask_name)
         mask_filepath = os.path.join(self.data_dir, mask_filename)
-        cls = MaskDSpecial if mask_name in ("D", "D_flipped") else Mask
-        return cls(mask_filepath, self.mask_size, mask_name, self.home_coordinates, self.out_coordinates)
+        return Mask(mask_filepath, self.mask_size, mask_name,
+                    self.home_coordinates, self.out_coordinates)

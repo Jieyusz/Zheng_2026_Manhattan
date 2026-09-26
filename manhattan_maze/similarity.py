@@ -1,10 +1,10 @@
-"""Path/transition similarity metrics (Jaccard, adjusted Jaccard, cosine).
+"""Path/transition similarity metrics (adjusted Jaccard, cosine).
 
 Split out of utils.py; see docs.
 """
 import numpy as np
 
-__all__ = ['transition_vec_similarity', 'cosine_similarity', 'jaccard_similarity', 'self_similarity_matrix', 'get_average_traverse_similarity', 'get_mat_mean_diagonal', 'select_similarity_example', 'SIMILARITY_EXAMPLE_MIN_SIDE']
+__all__ = ['transition_vec_similarity', 'cosine_similarity', 'self_similarity_matrix', 'get_average_traverse_similarity', 'get_mat_mean_diagonal', 'select_similarity_example', 'SIMILARITY_EXAMPLE_MIN_SIDE']
 
 # Smallest matrix side an example triplet must have to be worth drawing. Most animals
 # contribute a 1x1 matrix (a single traverse pair), which renders as one meaningless cell.
@@ -29,7 +29,7 @@ def transition_vec_similarity(bmatrix_1, bmatrix_2, n_guaranteed_transitions):
         and union.  Pass ``mask.n_guaranteed_transitions_for_adjusted_jaccard``.
         Use 0 for standard Jaccard (no correction); use 3 for Mask D.
         This argument is required — no default is provided because the correct
-        value is mask-specific (R15).
+        value is mask-specific.
 
     Returns
     -------
@@ -41,15 +41,6 @@ def transition_vec_similarity(bmatrix_1, bmatrix_2, n_guaranteed_transitions):
     ValueError
         If the adjusted union is negative, indicating
         ``n_guaranteed_transitions`` exceeds the actual union size.
-
-    Notes
-    -----
-    The correction of 3 is Mask-D-specific: three corridor transitions are
-    topologically mandatory in every Mask D traverse (left-subgraph exit,
-    bottleneck crossing, right-subgraph entry).  Applying this correction to
-    other masks produces incorrect similarity values.
-    Mask attribute: ``MaskDSpecial.n_guaranteed_transitions_for_adjusted_jaccard = 3``;
-    ``Mask.n_guaranteed_transitions_for_adjusted_jaccard = 0``.
     """
     bvec_1 = bmatrix_1.flatten()
     bvec_2 = bmatrix_2.flatten()
@@ -69,6 +60,8 @@ def cosine_similarity(bmatrix_1, bmatrix_2):
     """
     Compute cosine similarity between two binary corridor-transition matrices.
 
+    Not called by the figure pipeline; used by ``notebooks/ac_mask_d_failure_mode.ipynb``.
+
     Parameters
     ----------
     bmatrix_1 : np.ndarray
@@ -83,29 +76,6 @@ def cosine_similarity(bmatrix_1, bmatrix_2):
     """
     return np.dot(bmatrix_1.flatten(), bmatrix_2.flatten())/(np.linalg.norm(bmatrix_1)*np.linalg.norm(bmatrix_2))
 
-
-def jaccard_similarity(bmatrix_1, bmatrix_2):
-    """
-    Compute standard (unadjusted) Jaccard similarity between two binary matrices.
-
-    Parameters
-    ----------
-    bmatrix_1 : np.ndarray
-        Boolean or binary matrix.
-    bmatrix_2 : np.ndarray
-        Boolean or binary matrix of the same shape as ``bmatrix_1``.
-
-    Returns
-    -------
-    float
-        |intersection| / |union|; returns 0.0 when both matrices are all-zero.
-    """
-    intersection = np.logical_and(bmatrix_1, bmatrix_2).sum()
-    union = np.logical_or(bmatrix_1, bmatrix_2).sum()
-    if union == 0:
-        return 0
-    else:
-        return intersection / union
 
 
 def self_similarity_matrix(bouts, similarity_function=transition_vec_similarity, **similarity_kwargs):
@@ -231,33 +201,18 @@ def _triplet_min_side(triplet):
     return min(sides)
 
 
-def select_similarity_example(similarity_list, min_side=SIMILARITY_EXAMPLE_MIN_SIDE):
+def select_similarity_example(similarity_list):
     """
     Pick the example animal for a Mask-D route-similarity triplet by content, not position.
 
     Returns the ``(j_oo, j_hh, j_oh_prime)`` entry whose *smallest* matrix side is largest --
-    the animal with the most traverses, and so the most informative example.
-
-    Why not an index
-    ----------------
-    These lists are built in ``gen_ac_generalization.py`` / ``gen_wildtype_d_data.py``, whose
-    cohort order comes from ``set(...)``.  Python salts string hashing per process, so the
-    order is different on every regeneration run, and a positional index into the result is
-    only valid until the next regen -- which is exactly how the old
-    ``ACORTICAL_D_SIMILARITY_EXAMPLE_ID`` went stale and started selecting a 1x1
-    (single-traverse-pair) entry.  Scoring on content is immune to the reshuffle *and* keeps
-    choosing the same mouse for as long as the underlying data is unchanged.
-
-    The list is also shorter than the session list (zero-traverse sessions are skipped at
-    generation time), so its indices never lined up with anything else either.
+    the animal with the most traverses, and so the most informative example
 
     Parameters
     ----------
     similarity_list : sequence of (j_oo, j_hh, j_oh_prime)
         As saved under ``"<genotype> D similarity matrices"``.  Entries may legitimately be
         ``None`` or 1x1, and the three matrices of one entry may differ in shape.
-    min_side : int, optional
-        Reject entries whose smallest side is below this.
 
     Returns
     -------
@@ -267,13 +222,14 @@ def select_similarity_example(similarity_list, min_side=SIMILARITY_EXAMPLE_MIN_S
     Raises
     ------
     ValueError
-        If no entry clears ``min_side``.
+        If no entry clears :data:`SIMILARITY_EXAMPLE_MIN_SIDE`.
     """
     sides = [_triplet_min_side(t) for t in similarity_list]
     best = int(np.argmax(sides)) if sides else None
-    if best is None or sides[best] < min_side:
+    if best is None or sides[best] < SIMILARITY_EXAMPLE_MIN_SIDE:
         raise ValueError(
-            f"No similarity triplet reaches min_side={min_side}: {len(similarity_list)} "
+            f"No similarity triplet reaches min_side={SIMILARITY_EXAMPLE_MIN_SIDE}: "
+            f"{len(similarity_list)} "
             f"entries with smallest sides {sides}. Either the cohort changed or the data "
             f"was regenerated with too few traverses per animal.")
     return similarity_list[best]

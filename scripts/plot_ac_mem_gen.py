@@ -2,7 +2,7 @@ from manhattan_maze import plot_utils, utils
 import matplotlib.pyplot as plt
 from matplotlib.legend_handler import HandlerTuple
 import config
-config.set_plot_style()  # apply manuscript matplotlib style (R6)
+config.set_plot_style()  # apply manuscript matplotlib style
 
 save_path = config.parse_save_path()
 fig_width = 5.8
@@ -22,8 +22,7 @@ a_metric_dict = {"Duration (s)": figure_data_dict["Acortical Mask A example memo
                "Turn error rate": figure_data_dict["Acortical Mask A example memory turn error rate"]}
 a_days = figure_data_dict["Acortical Mask A example memory days"]
 _, ax_a2 = plot_utils.plot_individual_memory(ax_a, a_metric_dict, utils.moving_average, a_days, linewidth=config.LW_DATA, markersize=config.MS_AREA_DEFAULT)
-ax_a2.axhline(0.5, color="tab:red", linestyle="--", label="Random", linewidth=config.LW_HAIRLINE,
-              zorder=config.Z_REFERENCE)
+plot_utils.plot_chance_line(ax_a2, config.TURN_ERROR_CHANCE, color="tab:red")
 ax_a.set_ylim(top=400)
 ax_a2.set_ylim(top=0.6)
 # add legend
@@ -34,21 +33,31 @@ gs10 = gs0[1].subgridspec(1, 4, width_ratios=[0.06, 1, 0.9, 0.3], hspace=0.05, w
 gs11 = gs10[1].subgridspec(2, 3, width_ratios=[1.5, 1, 1], hspace=0, wspace=0,
                           height_ratios=[1, 1.1])
 # plot results
-duration_axes = [FIG.add_subplot(gs11[0, i]) for i in range(3)]
-ratio_dict = utils.select_by_prefix(figure_data_dict, config.GENOTYPES, "Mask A duration relative ratio")
+MEMORY_GROUPS = ["Acortical", config.POOLED_CONTROL_KEY]
+MEMORY_LABELS = {config.POOLED_CONTROL_KEY: config.POOLED_CONTROL_LABEL}
+memory_colors = {**plot_utils.genotype_colors,
+                 config.POOLED_CONTROL_KEY: plot_utils.genotype_colors[config.POOLED_CONTROL_LABEL]}
+MEMORY_SOURCE_STYLES = plot_utils.POOLED_SOURCE_STYLES
 
-raw_mean_dict = utils.select_by_prefix(figure_data_dict, config.GENOTYPES, "Mask A duration gap data points")
+duration_axes = [FIG.add_subplot(gs11[0, i]) for i in range(3)]
+ratio_dict = utils.select_by_prefix(figure_data_dict, MEMORY_GROUPS, "Mask A duration relative ratio")
+
+raw_mean_dict = utils.select_by_prefix(figure_data_dict, MEMORY_GROUPS, "Mask A duration gap data points")
 plot_utils.plot_relative_memory(duration_axes, ratio_dict, raw_mean_dict, format_title=True,
-                       ylabel="Relative duration")
+                       day_gaps=config.MASK_A_DAY_GAPS,
+                       ylabel="Relative duration", colordict=memory_colors,
+                       source_styles=MEMORY_SOURCE_STYLES, label_map=MEMORY_LABELS)
 for ax in duration_axes:
     ax.set_xticklabels([])
 
 # plot errors
 error_axes = [FIG.add_subplot(gs11[1, i]) for i in range(3)]
-error_dict = utils.select_by_prefix(figure_data_dict, config.GENOTYPES, "Mask A turn error rate relative ratio")
-raw_error_dict = utils.select_by_prefix(figure_data_dict, config.GENOTYPES, "Mask A turn error rate gap data points")
+error_dict = utils.select_by_prefix(figure_data_dict, MEMORY_GROUPS, "Mask A turn error rate relative ratio")
+raw_error_dict = utils.select_by_prefix(figure_data_dict, MEMORY_GROUPS, "Mask A turn error rate gap data points")
 plot_utils.plot_relative_memory(error_axes, error_dict, raw_error_dict, format_title=False,
-                       ylabel="Relative error")
+                       day_gaps=config.MASK_A_DAY_GAPS,
+                       ylabel="Relative error", colordict=memory_colors,
+                       source_styles=MEMORY_SOURCE_STYLES, label_map=MEMORY_LABELS)
 for ax in error_axes:
     ax.xaxis.set_tick_params(rotation=45)
 
@@ -73,11 +82,6 @@ plot_utils.add_panel_title(ax_ratio, "Generalization\nMask/First A",
 
 def acortical_gen_fit_dict(metric):
     """Build the {First A, Repeat A, Mask B, Mask C} fit-results dict for a metric.
-
-    Assembles the acortical-mouse generalization comparison for one metric by
-    keying into ``figure_data_dict``. "First A" is the un-generalized reference
-    ("Acortical A {metric} fit results"); the others use the generalization keys
-    ("... repeat Gen ..." / "... Gen ...").
 
     Parameters
     ----------
@@ -113,109 +117,34 @@ ax_duration.set_xlabel("")
 bc_error_rate = acortical_gen_fit_dict("turn error rate")
 ax_error = FIG.add_subplot(gs12[1])
 plot_utils.plot_curve_fit_comparison(ax_error, result_dict=bc_error_rate,
-                                     xlim=20, upper_y=0.5, xlabel="Traverse #", ylabel="Turn error rate", colordict=mask_color_dict,
+                                     xlim=20, upper_y=config.ERROR_RATE_YLIM, xlabel="Traverse #", ylabel="Turn error rate", colordict=mask_color_dict,
                                      plot_scatter=False)
 # hide legend
 ax_error.get_legend().remove()
+plot_utils.plot_chance_line(ax_error, config.TURN_ERROR_CHANCE)
 
-# row 2: acortical in Mask D
-gs20 = gs0[-1].subgridspec(1, 3, width_ratios=[2, 2, 1], hspace=0.05)
-ax_d_tpc = FIG.add_subplot(gs20[-1])
-tiles_per_corridor = utils.select_by_prefix(figure_data_dict, config.GENOTYPES[:2], "Mask D tiles per corridor")
-tpc_for_kruskals = {"Acor. -": [tcp for j, tcp in tiles_per_corridor["Acortical"] if j ==0],
-    "Acor. +": [tcp for j, tcp in tiles_per_corridor["Acortical"] if j ==1],
-                    "Control":tiles_per_corridor["Control"]}
-kruskal_results =  utils.kruskal_with_pairwise_mann_whitney(tpc_for_kruskals)
-
-def plot_unsuccessful_scatter_box(ax, tpc_for_kruskals, kruskal_results, plot_ns=True, ylabel="Tiles/corridor",
-                                  plot_pairwise=True, markersize=config.MS_AREA_SMALL):
-    """Plot per-group jittered scatter + box with pairwise-significance brackets.
-
-    Draws one box-and-scatter column per group (acortical successful/unsuccessful
-    and control) for the tiles-per-corridor metric, then overlays the
-    Kruskal-Wallis pairwise comparison brackets.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-        Axis to draw on.
-    tpc_for_kruskals : dict[str, array-like of float]
-        Maps group label to its per-animal scalar values (tiles per corridor;
-        dimensionless count per animal, see data_contracts.md §12). The
-        "Acor. -" (unsuccessful) group is drawn with a downward-triangle marker.
-    kruskal_results : object
-        Output of ``utils.kruskal_with_pairwise_mann_whitney`` for the same
-        groups; consumed by ``plot_utils.plot_pairwise_results_across_bars``.
-    plot_ns : bool, optional
-        If True, annotate non-significant pairwise comparisons.
-    ylabel : str, optional
-        Y-axis label.
-    plot_pairwise : bool, optional
-        If True, draw the pairwise comparison brackets.
-    markersize : int, optional
-        Scatter marker size.
-
-    Returns
-    -------
-    None
-        Draws onto ``ax`` in place.
-
-    Notes
-    -----
-    The y-limit is set so the global maximum value across all groups reaches ~0.7 of
-    the axes height, leaving the top band clear for the significance brackets.
-    """
-    categories = list(tpc_for_kruskals.keys()) # depending on the keys, make pairwise comparison
-    # check if category in colordict:
-    colordict = {"Acor. +": plot_utils.genotype_colors["Acortical"],
-                 "Acor. -": plot_utils.genotype_colors["Acortical"],
-                 "Control": plot_utils.genotype_colors["Control"]}
-
-    for k, gt in enumerate(categories):
-        counts = tpc_for_kruskals[gt]
-        if gt == "Acor. -":
-            marker = "v"
-        else:
-            marker ="o"
-        plot_utils.plot_jittered_scatter(ax, k, counts, color=colordict[gt], markersize=markersize, marker=marker)
-        plot_utils.plot_box(ax, k, counts, color=colordict[gt], box_width=0.5)
-    max_rewards = max([max(counts) for counts in tpc_for_kruskals.values()])
-    upper_y = max_rewards / 0.7  # headroom so boxes clear the bracket band (base ~0.78 axes fraction)
-    # add significance bracket
-    ax.set_ylim(0, upper_y)
-    plot_utils.plot_pairwise_results_across_bars(ax, kruskal_results, categories, upper_y, plot_ns=plot_ns, plot_pairwise=plot_pairwise)
-
-    ax.set_xticks(range(len(categories)))
-    ax.set_xticklabels(categories, fontsize=plot_utils.FONT_SIZE)
-    ax.set_ylabel(ylabel, fontsize=plot_utils.FONT_SIZE)
-
-plot_unsuccessful_scatter_box(ax_d_tpc, tpc_for_kruskals, kruskal_results)
-plot_utils.add_panel_title(ax_d_tpc, "Mask D")
-ax_d_tpc.tick_params(axis="x", rotation=45)
-
+# row 2: acortical in Mask D.
+gs20 = gs0[-1].subgridspec(1, 2, hspace=0.05)
 
 ax_d_traverse = FIG.add_subplot(gs20[0])
 d_durations = {"Acortical": figure_data_dict["Acortical D Gen duration fit results"],
-    "Control": figure_data_dict["Control D duration fit results"],
+               "Sibling": figure_data_dict["Sibling D duration fit results"],
                "Wildtype": figure_data_dict["Wildtype D duration fit results"]}
 plot_utils.plot_curve_fit_comparison(ax_d_traverse, result_dict=d_durations,
                                      xlim=20, upper_y=200, xlabel="Traverse #", ylabel="Duration (s)",
                                      plot_scatter=False)
 
 ax_d_bottleneck = FIG.add_subplot(gs20[1])
-d_bottleneck = utils.select_by_prefix(figure_data_dict, config.GENOTYPES, "Mask D goal transition array")
+d_bottleneck = utils.select_by_prefix(figure_data_dict, config.GENOTYPES,
+                                      "Mask D goal transition array")
 plot_utils.plot_array_comparison(ax_d_bottleneck, d_bottleneck, stats_type="mean", displace_bars=True, plot_shade=True, connect_scatters=True,
                                  plot_scatter=False, shade_alpha=1, linewidth=config.LW_DATA,
                                  xlabel="Reward #", ylabel="Choice of bottleneck", ylim=1.05)
 # hide legend
 ax_d_bottleneck.get_legend().remove()
 # add random:
-ax_d_bottleneck.axhline(0.2, color='k', linestyle='--', linewidth=config.LW_HAIRLINE,
-                        zorder=config.Z_REFERENCE, label="Chance")
-
-# Row 3: traverse similarity
-
+plot_utils.plot_chance_line(ax_d_bottleneck, 0.2)  # 1/deg(gateway) at the Mask D bottleneck
 
 plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.01, 0.71), (0.01, 0.53), (0.44, 0.71), (0.44, 0.53), (0.82, 0.71),
-                                   (0.01, 0.3), (0.38, 0.3), (0.77, 0.3)])
+                                   (0.01, 0.3), (0.50, 0.3)])
 config.save_figure(FIG, "ac_mem_gen.pdf", save_path)

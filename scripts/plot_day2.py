@@ -1,10 +1,9 @@
-import numpy as np
 from manhattan_maze import plot_utils, utils
 import matplotlib.pyplot as plt
 from matplotlib.legend_handler import HandlerTuple
 
 import config
-config.set_plot_style()  # apply manuscript matplotlib style (R6)
+config.set_plot_style()  # apply manuscript matplotlib style
 
 save_path = config.parse_save_path()
 fig_width = 5.8
@@ -26,7 +25,6 @@ axes_a = [FIG.add_subplot(gs00[i]) for i in range(2)]
 for i, mask_name in enumerate(["B", "C"]):
     mask = figure_data_dict["masks"][mask_name]
     ax = axes_a[i]
-    # plot_with_shortest_path draws the "Mask <name>" heading itself, in the mask colour
     _, lc = mask.plot_with_shortest_path(ax, plot_ho=True, holes_list=None) # plot Home and Out for marking
     ax.axis("off")
 axes_a[0].text(0.5, -0.05, "LRLRRRLLL", fontsize=plot_utils.FONT_SIZE, color=plot_utils.mask_colors["B"], transform=axes_a[0].transAxes,
@@ -47,9 +45,6 @@ axes_c = [FIG.add_subplot(gs10[i]) for i in range(2)]
 
 trajectory_colors = [("Day 1 #",plt.cm.Dark2(0)), ("Day 1 #", plt.cm.Dark2(1)), ("Day 2.1 #",plt.cm.Dark2(2))]
 # separate outbound and homebound parameters
-# The overnight traverses are exported as flat tables (R8). The nested
-# [direction][set][animal] structure survives as index columns, and only animal_idx 0 is
-# drawn (as before).
 overnight_meta = figure_data_dict["Overnight traverse example bout meta"]
 overnight_tiles = figure_data_dict["Overnight traverse example tile steps"]
 for i, (ax, direction) in enumerate(zip(axes_c, ["outbound", "homebound"])):
@@ -78,7 +73,8 @@ day1_x = 30
 day2_x = 12
 gs30 = gs0a[2].subgridspec(2, 5, hspace=0.05, height_ratios=[1, 1], width_ratios=[day1_x, day2_x, day2_x, day2_x, day2_x,])
 
-def plot_two_day_curve_fit(axes, fit_results, upper_y=150, ylabel="Duration (s)"):
+def plot_two_day_curve_fit(axes, fit_results, upper_y=150, ylabel="Duration (s)",
+                           chance_level=None):
     """
     Plot fitted learning curves with CI bands across two-day sessions.
 
@@ -110,7 +106,12 @@ def plot_two_day_curve_fit(axes, fit_results, upper_y=150, ylabel="Duration (s)"
         ax = axes[s - 1]
         color = plot_utils.mask_colors[m]
         # --- Part 1: Fit and Confidence Intervals ---
-        plot_utils.plot_fitted_curve_and_confidence(ax, *bootstrap_curves, label=f"Mask {m}", color=color, linewidth=config.LW_EMPHASIS)
+        plot_utils.plot_fitted_curve_and_confidence(ax, *bootstrap_curves, label=f"Mask {m}", color=color, linewidth=config.LW_DATA)
+
+    # One null across the row: the columns share a y-axis and the turn null is mask-free.
+    if chance_level is not None:
+        for ax in axes:
+            plot_utils.plot_chance_line(ax, chance_level)
 
     axes[0].set_xlabel("Traverse #")
     axes[0].set_xlim(0.5, day1_x + 0.5)
@@ -141,7 +142,8 @@ for i in range(n_sessions):
     plot_utils.add_panel_title(ax, f"Day 2.{i + 1}")
 
 te_fit_results = figure_data_dict["Wildtype two day turn error rate fit results"]
-plot_two_day_curve_fit(fit_axes[1], te_fit_results, upper_y=0.5, ylabel="Turn error rate")
+plot_two_day_curve_fit(fit_axes[1], te_fit_results, upper_y=config.ERROR_RATE_YLIM,
+                       ylabel="Turn error rate", chance_level=config.TURN_ERROR_CHANCE)
 # add equation
 fit_axes[1][0].text(1, 0.8, r"$E = E_{\infty} + \left(E_0 - E_{\infty}\right)\exp\left[-\epsilon(b-1)\right]$",
                     fontsize=plot_utils.TICK_SIZE, ha="right", va="bottom", transform=fit_axes[1][0].transAxes)
@@ -173,6 +175,6 @@ plot_utils.add_panel_title(ax_gen, "Generalization\nDay 2.2+/Day 1", color="blac
 
 
 plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.42, 0.99), (0.01, 0.75),
-                                    (0.01, 0.48), (0.01, 0.28), (0.76, 0.99), (0.76, 0.67), (0.76, 0.31)],)
+                                    (0.01, 0.48), (0.01, 0.28), (0.77, 0.99), (0.77, 0.67), (0.77, 0.31)],)
 
 config.save_figure(FIG, "day2.pdf", save_path)

@@ -2,18 +2,22 @@
 
 Split out of plot_utils.py.
 """
-import networkx as nx
 import numpy as np
-import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
 import matplotlib.patches as mpatches
 from itertools import permutations
-from manhattan_maze.plot_constants import (FONT_SIZE, LW_DATA, LW_HAIRLINE, MS_AREA_LARGE,
-                                            TICK_SIZE)
-from manhattan_maze.plot_utils import add_direction_arrows, add_panel_title, draw_arrow, draw_ellipse, draw_rhombus, draw_vertical_parallelogram, format_xs_ys, get_normalized_color_seq, ob_condition_color_dict, plot_illustrative_cbar
+from manhattan_maze.plot_constants import (FONT_SIZE, LW_DATA, LW_EMPHASIS, LW_HAIRLINE, MS_AREA_LARGE,
+                                            TICK_SIZE, Z_ANNOTATION, Z_DATA, Z_MARKER, Z_SHADE,
+                                            Z_TOP)
 
-__all__ = ['plot_schematic_3d_maze', 'plot_schematic_swap_maze', 'plot_schematic_cage_swap', 'plot_schematic_path_graph', 'plot_tile_path_graph', 'plot_schematic_d_graph', 'plot_maskd_corridor_interval', 'plot_maskd_similarity_matrix', 'plot_allocentric_turn_seq', 'plot_biclique_transitions_colormap', 'plot_markov_schematics', 'format_mask_d_zones', 'format_path_graph_zones', 'plot_hole_decision_schematic', 'add_biclique_arrows', 'node_position', 'plot_corridor_transition_schematic', 'plot_circle_with_signal_values', 'plot_edges_based_on_adj_mat', 'plot_goal_signal', 'plot_exponential_schematic', 'plot_d2_session_timeline', 'plot_ablation_timeline']
+#: Schematic-internal stacking, ascending: edges < paths < nodes < labels < callouts.
+#: Indexed positionally as ``_SCHEMATIC_Z[k]``; the values are the house zorder ladder,
+#: so a schematic never sorts against the data panels on a different scale.
+_SCHEMATIC_Z = [Z_SHADE, Z_DATA, Z_MARKER, Z_ANNOTATION, Z_TOP]
+from manhattan_maze.plot_utils import add_direction_arrows, add_panel_title, draw_arrow, draw_ellipse, draw_rhombus, draw_vertical_parallelogram, format_xs_ys, get_normalized_color_seq, plot_illustrative_cbar
+
+__all__ = ['plot_schematic_3d_maze', 'plot_schematic_swap_maze', 'plot_schematic_cage_swap', 'plot_schematic_path_graph', 'plot_tile_path_graph', 'plot_schematic_d_graph', 'plot_maskd_similarity_matrix', 'plot_hole_decision_schematic', 'add_biclique_arrows', 'node_position', 'plot_corridor_transition_schematic', 'plot_circle_with_signal_values', 'plot_edges_based_on_adj_mat', 'plot_goal_signal', 'plot_exponential_schematic', 'plot_d2_session_timeline']
 
 def _draw_tray_outline(ax, x, y, fig_width, corr_height, y_increment, linewidth, zorder):
     """
@@ -112,7 +116,7 @@ def plot_schematic_3d_maze(ax, zorder_list=None,
     maze proportions and must not be changed without re-checking every dependent figure.
     '''
     if zorder_list is None:
-        zorder_list = [0, 5, 10, 15, 20]
+        zorder_list = list(_SCHEMATIC_Z)
     if bottom_properties is None:
         bottom_properties = {"color": "tab:blue", "alpha": 0.3}
     if mask_properties is None:
@@ -138,7 +142,6 @@ def plot_schematic_3d_maze(ax, zorder_list=None,
 
     xrange = (-0.1, fig_width + 0.1)
     yrange = (0, fig_height)
-    # ax.set_position([0, 0, 0.5, 0.5])
 
     ## Plot bottom floor:
     origin_x, origin_y = (0, y_increment)
@@ -147,8 +150,6 @@ def plot_schematic_3d_maze(ax, zorder_list=None,
                        alpha=bottom_properties["alpha"])
 
     ## Exterior walls of the bottom tray
-    # slant up — previously drawn twice at base alpha, which compounded; draw once at 2x
-    # alpha to keep the same darker appearance with a single patch.
     draw_vertical_parallelogram(ax, origin_x, origin_y, fig_width / 2, corr_height, y_increment,
                                       bottom_properties["color"], alpha=2 * bottom_properties["alpha"])
     # slant down
@@ -335,8 +336,6 @@ def plot_schematic_cage_swap(axes, **schematic_kwargs):
         If exactly three axes are not provided.
     '''
     assert len(axes) == 3, "You need 3 axes to plot the swap cage"
-    # plot the mazes; the two cage configs have opposite return-route geometries, so the
-    # West maze points exit -> entrance while the North maze keeps the default direction.
     plot_schematic_3d_maze(axes[0], **schematic_kwargs, reverse_arrow=True)
     # plot the cage location
     axes[0].text(-0.1, 0.25, s="Cage", color="tab:blue", horizontalalignment="center", verticalalignment="center", transform=axes[0].transAxes,
@@ -353,9 +352,7 @@ def plot_schematic_cage_swap(axes, **schematic_kwargs):
     axes[1].axis("off")
 
 
-def plot_schematic_path_graph(ax, H_circle_x=1, V_circle_x=3, n_nodes=5, radius=0.25, zorder_list=None, path_linewidth=LW_DATA, arrow_length=0.8,
-                              top_color="tab:orange", bottom_color="tab:blue", arrow_color="tab:purple",
-                              y_scale=1, plot_shortest_path=False, anchor=None):
+def plot_schematic_path_graph(ax, n_nodes=5, path_linewidth=LW_DATA, plot_shortest_path=False, anchor=None):
     '''
     Draw the P10 corridor graph as two columns of nodes (horizontal vs vertical corridors).
 
@@ -367,25 +364,10 @@ def plot_schematic_path_graph(ax, H_circle_x=1, V_circle_x=3, n_nodes=5, radius=
     Parameters
     ----------
     ax : matplotlib.axes.Axes
-    H_circle_x, V_circle_x : float
-        Data x-coordinates of the horizontal- and vertical-corridor columns.
     n_nodes : int
         Number of nodes per column.
-    radius : float
-        Node circle radius in data units.
-    zorder_list : list of int or None
-        Five ascending z-orders ``[edges_bg, edges, nodes, _, _]``; defaults to
-        ``[0, 5, 10, 15, 20]``.
     path_linewidth : float
         Linewidth of the shortest-path overlay; graph edges use half this.
-    arrow_length : float
-        Size of the direction arrows.
-    top_color, bottom_color : color
-        Fill colors for the vertical (top) and horizontal (bottom) nodes.
-    arrow_color : color
-        Color of the navigation direction arrows.
-    y_scale : float
-        Vertical spacing between successive node rows.
     plot_shortest_path : bool
         If True, overlay the shortest H -> O traversal colored by step order.
 
@@ -395,16 +377,19 @@ def plot_schematic_path_graph(ax, H_circle_x=1, V_circle_x=3, n_nodes=5, radius=
     '''
 
     # Connect H and V
-    if zorder_list is None:
-        zorder_list = [0, 5, 10, 15, 20]
+    # P10 graph layout: one node per corridor, in two orientation columns.
+    H_circle_x, V_circle_x = 1, 3
+    y_scale, radius, arrow_length = 1, 0.25, 0.8
+    zorder_list = _SCHEMATIC_Z
+    bottom_color, top_color, arrow_color = "tab:blue", "tab:orange", "tab:purple"
 
     # Connect the V to next H
     for i in range(n_nodes - 1):
-        ax.plot([H_circle_x, V_circle_x], [(i+0.5) * y_scale, ((i + 1.5) * y_scale)], color="black", zorder=zorder_list[1], linewidth=path_linewidth / 2)
+        ax.plot([H_circle_x, V_circle_x], [(i+0.5) * y_scale, ((i + 1.5) * y_scale)], color="black", zorder=zorder_list[1], linewidth=LW_HAIRLINE)
     for i in range(n_nodes):
         ax.add_patch(mpatches.Circle((H_circle_x, (i+0.5) * y_scale), radius=radius, color=bottom_color, zorder=zorder_list[2]))
         ax.add_patch(mpatches.Circle((V_circle_x, (i+0.5) * y_scale), radius=radius, color=top_color, zorder=zorder_list[2]))
-        ax.plot([H_circle_x, V_circle_x], [(i+0.5) * y_scale, (i + 0.5) * y_scale], color="black", zorder=zorder_list[1], linewidth=path_linewidth / 2)
+        ax.plot([H_circle_x, V_circle_x], [(i+0.5) * y_scale, (i + 0.5) * y_scale], color="black", zorder=zorder_list[1], linewidth=LW_HAIRLINE)
 
     if plot_shortest_path:
         # highlight the segments that are the shortest, with viridis color
@@ -440,8 +425,10 @@ def plot_schematic_path_graph(ax, H_circle_x=1, V_circle_x=3, n_nodes=5, radius=
     return ax
 
 
-def plot_tile_path_graph(ax, holes_list, tile_width=0.8, hole_width=1, linewidth=LW_HAIRLINE, colors=None, maze_size=11, hole_color="tab:grey",
-                         plot_HO=False, anchor=None):
+def plot_tile_path_graph(ax, holes_list, tile_width=0.8,
+                         plot_HO=False, anchor=None, maze_size=11, hole_width=1,
+                         linewidth=LW_HAIRLINE, corridor_colors=("tab:blue", "tab:orange"),
+                         hole_color="tab:grey"):
     """
     Draw the unrolled path-graph map as a strip of tiled corridors (cf. Tolman's T-maze).
 
@@ -458,28 +445,19 @@ def plot_tile_path_graph(ax, holes_list, tile_width=0.8, hole_width=1, linewidth
         corridors; ``len(holes_list) + 1`` corridors are drawn.
     tile_width : float
         Side length of one tile in data units.
-    hole_width : float
-        Vertical gap between corridors that the connecting hole spans.
-    linewidth : float
-    colors : list of color or None
-        Two colors ``[horizontal, vertical]`` alternated per corridor by parity; defaults
-        to ``["tab:blue", "tab:orange"]``.
-    maze_size : int
-        Tiles per corridor (11 for the 11x11 maze).
-    hole_color : color
-        Edge color of the hole circles.
     plot_HO : bool
         If True, label the first corridor "H" and the last corridor "O".
-
-    Notes
-    -----
-    Corridor parity (``k % 2``) determines both the alternating color and the direction
-    of the horizontal offset, so the strip zig-zags the way the real corridors alternate
-    between horizontal and vertical orientation.
+    maze_size : int
+        Tiles per corridor.
+    hole_width : float
+        Vertical gap between stacked corridors, in data units.
+    linewidth : float
+        Stroke width for the tile grid and hole walls.
+    corridor_colors : tuple of str
+        ``(horizontal, vertical)`` corridor colours, alternating down the strip.
+    hole_color : str
+        Colour of the hole walls and the hole ellipse's edge.
     """
-    # color vertical and horizontal corridors separately
-    if colors is None:
-        colors = ["tab:blue", "tab:orange"]
     n_corridors = len(holes_list) + 1 # number of corridors is number of holes + 1
     # add grids of the tiles
     # determine the starting x of each corridor based on the hole list
@@ -498,9 +476,9 @@ def plot_tile_path_graph(ax, holes_list, tile_width=0.8, hole_width=1, linewidth
     # add holes based on coordinates in the hole lists
     for k, hole in enumerate(holes_list):
         hole_x = hole_xs[k]
-        ax.plot([hole_x, hole_x], [-(k+1)*tile_width-k*hole_width, -(k+1)*(tile_width+hole_width)], color="tab:grey", linewidth=linewidth)
+        ax.plot([hole_x, hole_x], [-(k+1)*tile_width-k*hole_width, -(k+1)*(tile_width+hole_width)], color=hole_color, linewidth=linewidth)
         ax.plot([hole_x+tile_width, hole_x+tile_width], [-(k + 1) * tile_width -k * hole_width, -(k + 1) * (tile_width + hole_width)],
-                color="tab:grey", linewidth=linewidth)
+                color=hole_color, linewidth=linewidth)
         # add a circle as the hole
         diameter = min(hole_width, tile_width)
         draw_ellipse(ax, hole_x+tile_width/2, -(k+1)*tile_width-k*hole_width-hole_width/2,
@@ -516,16 +494,16 @@ def plot_tile_path_graph(ax, holes_list, tile_width=0.8, hole_width=1, linewidth
 
     for i in range(n_corridors): # plot the corridor grids
         # horizontal lines:
-        ax.plot([corridor_xs[i], maze_size*tile_width+corridor_xs[i]], [-i*(tile_width+hole_width), -i*(tile_width+hole_width)], color=colors[i%2], linewidth=linewidth)
-        ax.plot([corridor_xs[i], maze_size*tile_width+corridor_xs[i]], [-(i+1)*tile_width-i*hole_width, -(i+1)*tile_width-i*hole_width], color=colors[i%2], linewidth=linewidth)
+        ax.plot([corridor_xs[i], maze_size*tile_width+corridor_xs[i]], [-i*(tile_width+hole_width), -i*(tile_width+hole_width)], color=corridor_colors[i%2], linewidth=linewidth)
+        ax.plot([corridor_xs[i], maze_size*tile_width+corridor_xs[i]], [-(i+1)*tile_width-i*hole_width, -(i+1)*tile_width-i*hole_width], color=corridor_colors[i%2], linewidth=linewidth)
         # vertical lines:
         for j in range(maze_size+1):
-            ax.plot([j*tile_width+corridor_xs[i], j*tile_width+corridor_xs[i]], [-i*(tile_width+hole_width), -(i+1)*tile_width-i*hole_width], color=colors[i%2], linewidth=linewidth)
+            ax.plot([j*tile_width+corridor_xs[i], j*tile_width+corridor_xs[i]], [-i*(tile_width+hole_width), -(i+1)*tile_width-i*hole_width], color=corridor_colors[i%2], linewidth=linewidth)
 
     # Add H and O on the first corridor and last corridor
     if plot_HO:
-        ax.text(corridor_xs[0]-tile_width, -tile_width/2, s="H", horizontalalignment="right", verticalalignment="center", color=colors[0])
-        ax.text(corridor_xs[-1]-tile_width/2, -(n_corridors-1)*(tile_width+hole_width)-tile_width/2, s="O", color=colors[1], horizontalalignment="right", verticalalignment="center")
+        ax.text(corridor_xs[0]-tile_width, -tile_width/2, s="H", horizontalalignment="right", verticalalignment="center", color=corridor_colors[0])
+        ax.text(corridor_xs[-1]-tile_width/2, -(n_corridors-1)*(tile_width+hole_width)-tile_width/2, s="O", color=corridor_colors[1], horizontalalignment="right", verticalalignment="center")
 
     # formating
     ax.axis("off")
@@ -536,12 +514,8 @@ def plot_tile_path_graph(ax, holes_list, tile_width=0.8, hole_width=1, linewidth
         ax.set_anchor(anchor)
 
 
-def plot_schematic_d_graph(ax, n_biclique=4, H_circle_x=1, V_circle_x=2, n_nodes=9, radius=0.18,
-                           zorder_list=None, biclique_colors=None, y_scale=0.5,
-                           top_color="tab:orange", bottom_color="tab:blue", arrow_color="tab:purple",
-                           bottleneck_color="red", path_linewidth=LW_DATA, highlight_bottleneck=True, highlight_keynodes=False,
-                           keynode_color="tab:purple", plot_shortest_path=True, outbound=True,
-                           plot_direction_arrows=True, involved_positions=None, uninvolved_color="tab:grey"):
+def plot_schematic_d_graph(ax, path_linewidth=LW_DATA, highlight_bottleneck=True, highlight_keynodes=False, plot_shortest_path=True,
+                           plot_direction_arrows=True, involved_positions=None):
     """
     Draw the Mask-D corridor graph: two bicliques joined by a single bottleneck (P2) edge.
 
@@ -553,88 +527,56 @@ def plot_schematic_d_graph(ax, n_biclique=4, H_circle_x=1, V_circle_x=2, n_nodes
     Parameters
     ----------
     ax : matplotlib.axes.Axes
-    n_biclique : int
-        Number of nodes per side in each bipartite block.
-    H_circle_x, V_circle_x : float
-        Data x-coordinates of the horizontal and vertical corridor columns.
-    n_nodes : int
-        Total node rows per column (``2 * n_biclique + 1`` for the two blocks plus P2).
-    radius : float
-        Node circle radius.
-    zorder_list : list of int or None
-        Five ascending z-orders ``[edges, _, nodes, path, _]``; defaults to
-        ``[0, 5, 10, 15, 20]``.
-    biclique_colors : list of color or None
-        Two edge colors ``[top_block, bottom_block]``; defaults to grey/grey.
-    y_scale : float
-        Vertical spacing between node rows.
-    top_color, bottom_color : color
-        Fill colors for vertical (top) and horizontal (bottom) nodes.
-    arrow_color : color
-        Direction arrow color.
-    bottleneck_color : color
-        Outline color for the bottleneck (and key) nodes.
     path_linewidth : float
         Linewidth for the shortest-path overlay; edges use half this.
     highlight_bottleneck : bool
         If True, outline the two topologically mandatory bottleneck nodes.
     highlight_keynodes : bool
         If True, fill and emphasize the high-degree corridors and their edge fans.
-    keynode_color : color
-        Fill color for key nodes when ``highlight_keynodes`` is True.
     plot_shortest_path : bool
         If True, overlay the optimal H -> O path colored by step order.
-    outbound : bool
-        Direction of travel; selects which key nodes/arrows are emphasized.
     involved_positions : iterable of int or None
         Display-position indices (``node_position`` / ``add_biclique_arrows`` index
         space) of the nodes to keep colored; every other node is drawn in
         ``uninvolved_color``. ``None`` colors all nodes normally.
-    uninvolved_color : color, default 'tab:grey'
-        Fill color for nodes not in ``involved_positions``.
 
     Returns
     -------
     matplotlib.axes.Axes
 
-    Raises
-    ------
-    AssertionError
-        If ``biclique_colors`` is given but is not length 2.
-
-    Notes
-    -----
-    The ``+1.5`` row offsets in the top block leave room for the central P2 bottleneck
-    edge that is the defining feature of the Mask-D topology.
     """
-    if zorder_list is None:
-        zorder_list = [0, 5, 10, 15, 20]
+    n_nodes, n_biclique = 9, 4
+    H_circle_x, V_circle_x = 1, 2
+    y_scale, radius = 0.5, 0.18
+    zorder_list = _SCHEMATIC_Z
 
-    if biclique_colors is None:
-        biclique_colors = ["tab:grey", "tab:grey"]
-    else:
-        assert len(biclique_colors) == 2, "You need to provide two colors for the biclique"
+    # Palette: corridor orientation, then the overlays.
+    bottom_color, top_color = "tab:blue", "tab:orange"
+    arrow_color = keynode_color = "tab:purple"
+    bottleneck_color = "red"
+    uninvolved_color = "tab:grey"
+    biclique_colors = ["tab:grey", "tab:grey"]
 
     def draw_biclique_edges(i_offset, j_offset, color):
         """Draw all H->V edges of one bipartite block, rows offset by i_offset/j_offset."""
         for i in range(n_biclique):
             for j in range(n_biclique):
                 ax.plot([H_circle_x, V_circle_x], [(i + i_offset) * y_scale, (j + j_offset) * y_scale],
-                        color=color, zorder=zorder_list[0], linewidth=path_linewidth / 2)
+                        color=color, zorder=zorder_list[0], linewidth=LW_HAIRLINE)
 
     # top block: +1.5 leaves room for the central P2 bottleneck edge
     draw_biclique_edges(n_biclique + 1.5, n_biclique + 1.5, biclique_colors[0])
 
     # connect the bottleneck P2
     ax.plot([H_circle_x, V_circle_x], [(n_biclique + 0.5)*y_scale, (n_biclique + 1.5)*y_scale], color="tab:grey", zorder=zorder_list[0],
-            linewidth=path_linewidth / 2)
+            linewidth=LW_HAIRLINE)
     ax.plot([H_circle_x, V_circle_x], [(n_biclique + 0.5)*y_scale, (n_biclique + 0.5)*y_scale], color="tab:grey", zorder=zorder_list[0],
-            linewidth=path_linewidth / 2)
+            linewidth=LW_HAIRLINE)
 
     # bottom block
     draw_biclique_edges(0.5, 1.5, biclique_colors[1])
 
-    ax.plot([H_circle_x, V_circle_x], [0.5*y_scale, 0.5*y_scale], color="tab:grey", zorder=zorder_list[0], linewidth=path_linewidth / 2)
+    ax.plot([H_circle_x, V_circle_x], [0.5*y_scale, 0.5*y_scale], color="tab:grey", zorder=zorder_list[0], linewidth=LW_HAIRLINE)
 
     if plot_shortest_path:
         # Highlight optimal path
@@ -651,9 +593,6 @@ def plot_schematic_d_graph(ax, n_biclique=4, H_circle_x=1, V_circle_x=2, n_nodes
         lc.set_linewidth(path_linewidth)  # define linewidth
         ax.add_collection(lc)
 
-    # Map a drawn node (column, row i) to its display-position index (the same
-    # index space as node_position / add_biclique_arrows), then grey it out when an
-    # ``involved_positions`` set is given and the node is not in it.
     def node_fill(is_v, i, base):
         if involved_positions is None:
             return base
@@ -673,25 +612,21 @@ def plot_schematic_d_graph(ax, n_biclique=4, H_circle_x=1, V_circle_x=2, n_nodes
                                      edgecolor=bottleneck_color, zorder=zorder_list[2], linewidth=path_linewidth))
 
     if highlight_keynodes: # color the highly connected nodes in the biclique
-        if outbound:
-            ax.add_patch(mpatches.Circle((V_circle_x, (n_nodes / 2 + 2)*y_scale), radius=radius+0., facecolor=keynode_color,
-                                         edgecolor=bottleneck_color, zorder=zorder_list[2], linewidth=path_linewidth))
-            # also highlight its edge choices
-            for j in range(n_biclique+1):
-                # Add 1.5 to account for the P2 in the middle
-                ax.plot([V_circle_x, H_circle_x], [(n_biclique + 1.5)*y_scale, (j + n_biclique + 0.5)*y_scale], color=keynode_color,
-                        zorder=zorder_list[0], linewidth=path_linewidth)
+        ax.add_patch(mpatches.Circle((V_circle_x, (n_nodes / 2 + 2)*y_scale), radius=radius+0., facecolor=keynode_color,
+                                     edgecolor=bottleneck_color, zorder=zorder_list[2], linewidth=path_linewidth))
+        # also highlight its edge choices
+        for j in range(n_biclique+1):
+            # Add 1.5 to account for the P2 in the middle
+            ax.plot([V_circle_x, H_circle_x], [(n_biclique + 1.5)*y_scale, (j + n_biclique + 0.5)*y_scale], color=keynode_color,
+                    zorder=zorder_list[0], linewidth=path_linewidth)
 
-            ax.add_patch(mpatches.Circle((H_circle_x, 0.5*y_scale), radius=radius, facecolor=keynode_color,
-                                         edgecolor=bottleneck_color, zorder=zorder_list[2], linewidth=path_linewidth))
-            # also highlight its edge choices
-            for j in range(n_biclique+1):
-                # Add 1.5 to account for the P2 in the middle
-                ax.plot([H_circle_x, V_circle_x], [0.5*y_scale, (j + 0.5)*y_scale], color=keynode_color,
-                        zorder=zorder_list[0], linewidth=path_linewidth)
-        else:
-            ax.add_patch(mpatches.Circle((V_circle_x, (n_nodes / 2 + 1)*y_scale), radius=radius, facecolor=keynode_color,
-                                         edgecolor=bottleneck_color, zorder=zorder_list[2], linewidth=path_linewidth))
+        ax.add_patch(mpatches.Circle((H_circle_x, 0.5*y_scale), radius=radius, facecolor=keynode_color,
+                                     edgecolor=bottleneck_color, zorder=zorder_list[2], linewidth=path_linewidth))
+        # also highlight its edge choices
+        for j in range(n_biclique+1):
+            # Add 1.5 to account for the P2 in the middle
+            ax.plot([H_circle_x, V_circle_x], [0.5*y_scale, (j + 0.5)*y_scale], color=keynode_color,
+                    zorder=zorder_list[0], linewidth=path_linewidth)
 
 
     ax.set_aspect("equal", adjustable="box")
@@ -699,7 +634,7 @@ def plot_schematic_d_graph(ax, n_biclique=4, H_circle_x=1, V_circle_x=2, n_nodes
     # Arrows (and the H/O direction labels)
     if plot_direction_arrows:
         add_direction_arrows(ax, H_circle_x, V_circle_x, y_scale, n_nodes, radius, top_color=top_color,
-                             bottom_color=bottom_color, arrow_color=arrow_color, arrow_size=1, outbound=outbound)
+                             bottom_color=bottom_color, arrow_color=arrow_color, arrow_size=1, outbound=True)
 
     ax.set_xlim(H_circle_x-2*y_scale, V_circle_x + 2*y_scale)
     ax.set_ylim([0, n_nodes*y_scale])  # hide unrelated corridors
@@ -707,61 +642,8 @@ def plot_schematic_d_graph(ax, n_biclique=4, H_circle_x=1, V_circle_x=2, n_nodes
     return ax
 
 
-def plot_maskd_corridor_interval(ax, interval_array, maskd_special_params,
-                                 corridor_groups=None, marker_types=None, linecolor="tab:blue", **kwargs):
 
-    '''
-    Plot per-corridor reward/visit intervals for the Mask-D special layout, grouped by zone.
-
-    Draws the interval-vs-corridor line, then overlays scatter markers colored and shaped
-    by corridor zone (bottleneck / out / home) so the bottleneck corridor stands out.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-    interval_array : ndarray, shape (n_corridors, 3)
-        Columns are ``(corridor_index, interval, n_sorties)``. Only the corridor index
-        (col 0) and interval (col 1) are plotted; corridor indices are display positions
-        in the reduced Mask-D corridor order.
-    maskd_special_params : MaskDSpecial
-        Provides ``corridor_color_indices_dict[group] -> (facecolor, indices)`` mapping
-        each zone name to its scatter color and the corridor indices in that zone.
-    corridor_groups : list of str or None
-        Zone names to overlay; defaults to ``["Bottleneck", "Out", "Home"]``.
-    marker_types : list of str or None
-        Matplotlib markers, one per group; defaults to ``["X", "o", "o"]``.
-    linecolor : color
-        Color of the connecting line and marker edges.
-    **kwargs
-        Forwarded to ``ax.plot`` for the line.
-
-    Returns
-    -------
-    list of matplotlib.collections.PathCollection
-        The scatter artists, one per corridor group (for legend construction).
-    '''
-    if marker_types is None:
-        marker_types = ["X", "o", "o"]
-    if corridor_groups is None:
-        corridor_groups = ["Bottleneck", "Out", "Home"]
-    n_corridors = interval_array.shape[0]
-    corridor_seq = interval_array[:, 0]
-    intervals = interval_array[:, 1]
-    xs = np.arange(n_corridors) + 1
-    ax.plot(xs, intervals, color=linecolor, **kwargs)
-    scatter_objects = []
-    for group_name, marker_type in zip(corridor_groups, marker_types):
-        # get the group index
-        facecolor, indices = maskd_special_params.corridor_color_indices_dict[group_name]
-        plot_indices = np.isin(corridor_seq, indices)
-        # plot the scatter
-        scatter_objects.append(ax.scatter(xs[plot_indices], intervals[plot_indices], marker=marker_type, s=MS_AREA_LARGE,
-        facecolor=facecolor, edgecolor=linecolor, label=group_name, zorder=10))
-
-    return scatter_objects
-
-
-def plot_maskd_similarity_matrix(axes, j_oo, j_hh, j_oh_prime, labels=None, axis_labels=None, plot_colorbar=False, cmap="plasma", label_loc="right", label_fontsize=None, **kwargs):
+def plot_maskd_similarity_matrix(axes, j_oo, j_hh, j_oh_prime, labels=None, axis_labels=None, plot_colorbar=False, cmap="plasma", label_fontsize=None, **kwargs):
     """
     Render the three Mask-D Jaccard similarity matrices side by side with a shared colorbar.
 
@@ -788,8 +670,6 @@ def plot_maskd_similarity_matrix(axes, j_oo, j_hh, j_oh_prime, labels=None, axis
         If True, draw a shared "Jaccard similarity" colorbar on the dedicated axis.
     cmap : str
         Colormap name for ``imshow`` and the colorbar.
-    label_loc : {"right", "left"}
-        Side of ``axes`` holding the colorbar axis.
     label_fontsize : float or None
         Font size for the three panel titles and the x/y axis labels. None keeps the
         rcParams default. Pass e.g. ``TICK_SIZE`` where the triplet shares a row with
@@ -797,13 +677,8 @@ def plot_maskd_similarity_matrix(axes, j_oo, j_hh, j_oh_prime, labels=None, axis
         width for the aspect-equal matrices themselves (see plot_d_gen_supp.py).
     **kwargs
         Forwarded to each ``imshow`` call.
-
-    Notes
-    -----
-    The Jaccard values are produced upstream with the Mask-D-specific guaranteed-transition
-    correction (see ``MaskDSpecial.n_guaranteed_transitions_for_adjusted_jaccard``); this
-    function only displays them.
     """
+    label_loc = "right"
     if labels is None:
         labels = ["J(O, O)", "J(H, H)", "J(O, H')"]
     if axis_labels is None:
@@ -846,290 +721,8 @@ def plot_maskd_similarity_matrix(axes, j_oo, j_hh, j_oh_prime, labels=None, axis
         # set the y label
         cbar.ax.set_ylabel("Jaccard similarity", fontsize=TICK_SIZE)
 
-
-def plot_allocentric_turn_seq(ax, allocentric_turn_seq, cmap=None, turn_vectors=None, size=0.3, jitter=0.1, headsize=0.2, add_text=False, seed=None, **kwargs):
-    '''
-    Draw an ordered sequence of allocentric turns as colored arrows on the maze grid.
-
-    Each entry is a hole location and the compass direction taken there; arrows are
-    colored in temporal order so the reader can follow the path. A small random
-    positional jitter is added so overlapping turns at the same hole remain visible.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-        Target axis, in maze tile coordinates (x to the right, y up).
-    allocentric_turn_seq : list of ((int, int), str)
-        Ordered turns ``[((hole_x, hole_y), direction), ...]`` where ``direction`` is
-        one of ``"N"/"E"/"S"/"W"`` (allocentric compass). Index 0 is the first turn.
-    cmap : None, str, or array of RGBA, optional
-        Per-arrow colors. ``None`` -> viridis sampled over the sequence length; a
-        colormap name -> that colormap sampled likewise; or a precomputed color array
-        of length ``len(allocentric_turn_seq)``.
-    turn_vectors : dict, optional
-        Map from direction letter to unit displacement vector. Defaults to the standard
-        N/E/S/W axis-aligned unit vectors.
-    size : float, optional
-        Arrow length in tile units.
-    jitter : float, optional
-        Half-width of the uniform positional jitter (tile units) added to each arrow
-        base so coincident turns do not overplot.
-    headsize : float, optional
-        Arrow head width/length in tile units.
-    add_text : bool, optional
-        If True, annotate each arrow with its 1-based order number.
-    seed : int or None, optional
-        Seed for the jitter RNG (R11). ``None`` reproduces the previous nondeterministic
-        behavior; any fixed seed gives a reproducible jitter pattern. Jitter is cosmetic
-        only and does not affect which turns are drawn.
-
-    Notes
-    -----
-    Arrows are centered on the tile center ``(hole + 0.5)`` before jitter is applied.
-    '''
-    rng = np.random.default_rng(seed)
-    if cmap is None:
-        # use a color map the viridis colormap
-        cmap = plt.cm.viridis(np.linspace(0, 1, len(allocentric_turn_seq)))
-    elif isinstance(cmap, str):
-        # create a color map from the string
-        cmap = plt.get_cmap(cmap, len(allocentric_turn_seq))
-
-    if turn_vectors is None:
-        turn_vectors = {
-            "N": np.array([0, 1]),
-            "E": np.array([1, 0]),
-            "S": np.array([0, -1]),
-            "W": np.array([-1, 0])
-        }
-
-    for i, (loc, turn) in enumerate(allocentric_turn_seq):
-        # plot the turn
-        vec = turn_vectors[turn]
-        vec = vec*size # scale the vector
-        loc = np.array(loc) + rng.uniform(-jitter, jitter, size=2) # add jitter
-        ax.arrow(loc[0]+0.5, loc[1]+0.5, vec[0], vec[1], head_width=headsize, head_length=headsize, fc=cmap[i], ec=cmap[i], alpha=1, zorder=5)
-        if add_text:
-            # add the text
-            ax.text(loc[0]+0.5, loc[1]+0.5, s=f"{i+1}", fontsize=TICK_SIZE, color=cmap[i], ha="right", va="top", zorder=10, **kwargs)
-
-
-def plot_biclique_transitions_colormap(ax, maskd_special_params, transition_counts, biclique_group=None, width_scale=5,
-                                       cmap="viridis", node_colors=None, normalize=False, shortest_path_only=False, **kwargs):
-    """
-    Draw observed corridor-to-corridor transitions within a biclique as a weighted digraph.
-
-    Builds a directed graph of transition counts between corridors of the requested
-    biclique group, then draws it with edge width and color encoding transition frequency.
-    Edges may be color-normalized either to the per-group min-max range or to the max count.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-    maskd_special_params : MaskDSpecial
-        Supplies the node layout (``biclique_column_layout``), the per-node colors
-        (``biclique_column_colors``), and the shortest-path corridor indices.
-    transition_counts : collections.Counter
-        Maps ``(from_corridor, to_corridor)`` -> observed count. Corridor indices are
-        display positions in the reduced Mask-D corridor order.
-    biclique_group : hashable or None
-        Which biclique group to lay out and restrict edges to; passed through to
-        ``biclique_column_layout``.
-    width_scale : float
-        Maximum edge width after min-max normalization (only used when ``normalize`` True).
-    cmap : str
-        Colormap name for edge colors.
-    node_colors : list of color or None
-        Explicit per-node colors; if None, taken from ``biclique_column_colors``.
-    normalize : bool
-        If True, rescale edge widths to ``[0, width_scale]`` by the group min-max; if
-        False, color edges by ``count / max_count`` at native width.
-    shortest_path_only : bool
-        If True, keep only edges touching a shortest-path corridor.
-    **kwargs
-        Forwarded to ``biclique_column_colors`` when deriving node colors.
-    """
-    biclique_group_pos = maskd_special_params.biclique_column_layout(biclique_group)
-    # Filter out the transitions not in the partite dict (nodes are not inspected)
-    keys = biclique_group_pos.keys()
-    count_subset = {k:val for k, val in transition_counts.items() if k[0] in keys and k[1] in keys}
-
-    # create a graph
-    G = nx.DiGraph()
-    shortest_path_corridors = maskd_special_params.shortest_path_corridor_indices
-    for (u, v), w in count_subset.items():
-        if shortest_path_only and (u not in shortest_path_corridors and v not in shortest_path_corridors):
-            continue
-        G.add_edge(u, v, weight=w)
-    # positions for the graph defined by the partite dict
-    # Extract edge weights
-    edge_weights = [G[u][v]['weight'] for u, v in G.edges]
-    norm = mpl.colors.Normalize(vmin=0, vmax=1) # color normalization
-    cmap_func = plt.colormaps[cmap]
-    if normalize:
-        # normalize based on the starting point:
-        weight_min, weight_max = min(edge_weights), max(edge_weights)
-        # normalize edge widths to [0, 1]
-        edge_weights = [width_scale * (w - weight_min) / (weight_max - weight_min) for w in edge_weights]
-        edge_colors = [cmap_func(norm(w)) for w in edge_weights]
-    else:
-        weight_max = max(edge_weights) # just use the max value for color normalization
-        edge_colors = [cmap_func(norm(w / weight_max)) for w in edge_weights] # normalize to the max weight
-
-    if node_colors is None:
-        node_color_dict = maskd_special_params.biclique_column_colors(**kwargs)
-        node_colors = [node_color_dict[n] for n in G.nodes()]
-
-    # Draw graph
-    nx.draw(G, pos=biclique_group_pos, ax=ax, with_labels=True,
-            node_color=node_colors, node_size=200,
-            arrows=True,
-            arrowsize=5,
-            width=edge_weights,
-            edge_color=edge_colors, alpha=0.8,
-            connectionstyle="arc3,rad=0.2",
-            font_size=TICK_SIZE)
-
-
-def plot_markov_schematics(ax, origin=None, horizontal_color="tab:blue", vertical_color="tab:orange", y_offset=1,
-                           x_offset=0.8, radius=0.2, arrow_color="black", markov_colors=None,):
-    """
-    Draw the zero-order vs first-order Markov corridor-choice models as two node rows.
-
-    Each row shows three corridor states (C_{t-1}, C_t, C_{t+1}) with transition arrows
-    annotated by probability: the top row (zero-order) splits 0.5/0.5 left/right; the
-    bottom row (first-order) is deterministic (p=0 one way, p=1 the other), illustrating
-    that knowing the previous corridor fully determines the next.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-    origin : (float, float) or None
-        Lower-left anchor of the schematic in data coordinates; defaults to ``(0, 0)``.
-    horizontal_color, vertical_color : color
-        Fills for horizontal- and vertical-corridor state nodes (alternated across the
-        three states).
-    y_offset : float
-        Vertical gap between the zero-order (top) and first-order (bottom) rows.
-    x_offset : float
-        Horizontal spacing between successive state nodes.
-    radius : float
-        State-node circle radius.
-    arrow_color : color
-        Color of the transition-probability arrows and labels.
-    markov_colors : list of color or None
-        Two title colors ``[zero_order, first_order]``; defaults to pink/grey.
-    """
-    # plot three circles for each model:
-    if origin is None:
-        origin = (0, 0)  # default origin at (0, 0)
-    if markov_colors is None:
-        markov_colors = ["tab:pink", "tab:grey"]
-
-    ys = [origin[1], origin[1]-y_offset]
-    xs = [origin[0], origin[0]+x_offset, origin[0]+x_offset*2]
-    colors= [horizontal_color, vertical_color, horizontal_color]  # colors for the circles
-    texts = ["${C}_{t-1}$", "${C}_{t}$", "${C}_{t+1}$"]
-    # plot the circles
-    for y in ys:
-        for k, x in enumerate(xs):
-            ax.add_patch(mpatches.Circle((x, y), radius=radius, color=colors[k]))
-            ax.text(x, y, texts[k], fontsize=TICK_SIZE, ha="center", va="center", color="white", zorder=10)
-    arrow_length = x_offset-2*radius
-    # Add arrows for probabilities
-    # zero-order Markov
-    # draw_arrow(ax, 0.5, n_nodes - 0.5, -1, 0, 1, arrow_color)
-    draw_arrow(ax, xs[1]-radius, ys[0], dx=-arrow_length, dy=0, w=0.2, color=arrow_color,)
-    ax.text(xs[1]-x_offset/2, ys[0]+y_offset/8, s="$p=0.5$", fontsize=TICK_SIZE, ha="center", va="bottom", color=arrow_color, zorder=10)
-    draw_arrow(ax, xs[1]+radius, ys[0], dx=arrow_length, dy=0, w=0.2, color=arrow_color)
-    ax.text(xs[1]+x_offset/2, ys[0]+y_offset/8, s="$p=0.5$", fontsize=TICK_SIZE, ha="center", va="bottom", color=arrow_color, zorder=10)
-    # first-order Markov
-    draw_arrow(ax, xs[1]-radius, ys[1], dx=-arrow_length, dy=0, w=0.1, color=arrow_color, alpha=0.1)
-    ax.text(xs[1]-x_offset/2, ys[1]+y_offset/8, s="$p=0$", fontsize=TICK_SIZE, ha="center", va="bottom", color=arrow_color, zorder=10)
-    draw_arrow(ax, xs[1]+radius, ys[1], dx=arrow_length, dy=0, w=0.4, color=arrow_color)
-    ax.text(xs[1]+x_offset/2, ys[1]+y_offset/8, s="$p=1$", fontsize=TICK_SIZE, ha="center", va="bottom", color=arrow_color, zorder=10)
-
-    # add titles
-    ax.text(xs[0]-radius, ys[0]+y_offset/2, s="Zero-order Markov", ha="left", va="top", color=markov_colors[0], zorder=10)
-    ax.text(xs[0]-radius, ys[1]+y_offset/2, s="First-order Markov", ha="left", va="top", color=markov_colors[1], zorder=10)
-    # format axis
-    ax.set_xlim(xs[0]-2*radius, xs[-1]+2*radius)
-    ax.set_ylim(ys[-1]-2*radius, ys[0]+2*radius)
-    ax.set_aspect("equal", adjustable="box")
-    ax.axis('off')
-
-
-def format_mask_d_zones(ax, vspan_colors=None, alpha=0.2, zorder=-5, **kwargs):
-    """
-    Shade the x-axis of a Mask-D corridor-sequence plot into its four topological zones.
-
-    Adds background ``axvspan`` bands and labels for Biclique 1 (corridors 0.5-7.5), the
-    Bottleneck (7.5-8.5), Biclique 2 (8.5-16.5), and Out (16.5-17.5). The x-units are
-    display-position corridor indices in the reduced Mask-D corridor order.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-        Axis whose x-axis is the corridor sequence; modified in place.
-    vspan_colors : list of color or None
-        Four band colors ``[biclique1, bottleneck, biclique2, out]``; defaults to
-        olive/red/olive/red.
-    alpha : float
-        Band transparency.
-    zorder : int
-        Draw order of the bands (negative keeps them behind data).
-    **kwargs
-        Forwarded to ``axvspan`` and the zone-label ``text`` calls.
-    """
-    if vspan_colors is None:
-        vspan_colors = ["tab:olive", "tab:red", "tab:olive", "tab:red"]
-
-    ax.axvspan(0.5, 7.5, alpha=alpha, facecolor=vspan_colors[0], zorder=zorder,  **kwargs)
-    ax.text(0.1, 0.1, "Biclique 1", fontsize=TICK_SIZE, ha="left", va="top", transform=ax.transAxes, color=vspan_colors[0], **kwargs)
-    ax.axvspan(7.5, 8.5, alpha=alpha, facecolor=vspan_colors[1], zorder=zorder, **kwargs)
-    ax.text(0.4, 0.1, "Bottleneck", fontsize=TICK_SIZE, ha="left", va="top", transform=ax.transAxes, color=vspan_colors[1], **kwargs)
-    ax.axvspan(8.5, 16.5, alpha=alpha, facecolor=vspan_colors[2], **kwargs)
-    ax.text(0.6, 0.1, "Biclique 2", fontsize=TICK_SIZE, ha="left", va="top", transform=ax.transAxes, color=vspan_colors[2], **kwargs)
-    ax.axvspan(16.5, 17.5, alpha=alpha, facecolor=vspan_colors[3], zorder=zorder, **kwargs)
-    ax.text(0.95, 0.1, "Out", fontsize=TICK_SIZE, ha="left", va="top", transform=ax.transAxes, color=vspan_colors[3], **kwargs)
-
-
-def format_path_graph_zones(ax, vspan_colors=None, alpha=0.2, zorder=-5, **kwargs):
-    """
-    Shade the x-axis of a path-graph plot into Home / corridor / Out zones.
-
-    Adds background ``axvspan`` bands for Home (0.5-1.5), the intervening corridors
-    (1.5-8.5), and Out (8.5-9.5), labeling the Home and Out ends. X-units are corridor
-    positions along the path graph.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-        Axis to shade; modified in place.
-    vspan_colors : list of color or None
-        Three band colors ``[home, middle, out]``; defaults to red/olive/red.
-    alpha : float
-        Band transparency.
-    zorder : int
-        Draw order of the bands (negative keeps them behind data).
-    **kwargs
-        Forwarded to ``axvspan`` and the label ``text`` calls.
-    """
-    if vspan_colors is None:
-        vspan_colors = ["tab:red", "tab:olive", "tab:red"]
-
-    ax.axvspan(0.5, 1.5, alpha=alpha, facecolor=vspan_colors[0], zorder=zorder, **kwargs)
-    ax.text(0.01, 0.8, "Home", fontsize=TICK_SIZE, ha="left", va="top", transform=ax.transAxes, color=vspan_colors[0], **kwargs)
-    ax.axvspan(1.5, 8.5, alpha=alpha, facecolor=vspan_colors[1], zorder=zorder, **kwargs)
-    ax.axvspan(8.5, 9.5, alpha=alpha, facecolor=vspan_colors[2], zorder=zorder, **kwargs)
-    ax.text(0.9, 0.8, "Out", fontsize=TICK_SIZE, ha="left", va="top", transform=ax.transAxes, color=vspan_colors[2], **kwargs)
-
-
 def plot_hole_decision_schematic(ax,
-    bottom_color="tab:blue",
-    top_color="tab:orange",
     linewidth=LW_HAIRLINE,
-    arrow_width=0.24,
 ):
     """
     Draw an exploded isometric schematic of the four decisions at a single hole.
@@ -1147,18 +740,12 @@ def plot_hole_decision_schematic(ax,
     ----------
     ax : matplotlib.axes.Axes
         Target axis; set to equal aspect and turned off by this function.
-    bottom_color, top_color : color
-        Fills and labels for the horizontal (lower) and vertical (upper) corridor domains.
     linewidth : float
         Linewidth of the slab and hole edges.
-    arrow_width : float
-        Shaft width of the four move arrows.
 
-    Notes
-    -----
-    Geometry is in arbitrary data units chosen for visual clarity; the +/-1/4 ground-axis
-    slope matches the physical-maze isometric of :func:`plot_schematic_3d_maze`.
     """
+    bottom_color, top_color = "tab:blue", "tab:orange"
+    arrow_width = 0.24
     ax.set_aspect("equal")
     ax.axis("off")
 
@@ -1179,7 +766,7 @@ def plot_hole_decision_schematic(ax,
     ax.add_patch(mpatches.Polygon(lower, closed=True, facecolor=bottom_color, alpha=0.22,
                                   edgecolor="k", linewidth=linewidth, zorder=0))
     draw_ellipse(ax, hole_lo[0], hole_lo[1], 0.6, 0.3, color="white", alpha=0.95,
-                 edgecolor="black", linewidth=linewidth * 1.5, zorder=2)
+                 edgecolor="black", linewidth=LW_DATA, zorder=2)
     tip = _arrow(hole_lo + d1 * 0.5, d1 * 1.4, bottom_color, 3)
     ax.text(tip[0] + 0.12, tip[1] - 0.1, "proceed", fontsize=FONT_SIZE, ha="center", va="top", color=bottom_color)
     tip = _arrow(hole_lo - d1 * 0.5, -d1 * 1, bottom_color, 3)
@@ -1193,7 +780,7 @@ def plot_hole_decision_schematic(ax,
     center_up = hole_lo + UP
     ax.add_patch(mpatches.FancyArrowPatch((hole_lo[0], hole_lo[1] + 0.2),
                                           (center_up[0], center_up[1] - 0.2),
-                                          arrowstyle="-|>", mutation_scale=7, lw=linewidth * 1.8,
+                                          arrowstyle="-|>", mutation_scale=7, linewidth=LW_DATA,
                                           ls=(0, (2, 1.5)), color="0.35", zorder=1))
     ax.text(center_up[0] + 0.2, (hole_lo[1] + center_up[1]) / 2, "climb\nthrough\nhole",
             fontsize=TICK_SIZE, ha="left", va="center", color="0.35")
@@ -1204,7 +791,7 @@ def plot_hole_decision_schematic(ax,
     ax.add_patch(mpatches.Polygon(upper, closed=True, facecolor=top_color, alpha=0.22,
                                   edgecolor="k", linewidth=linewidth, zorder=3))
     draw_ellipse(ax, center_up[0], center_up[1], 0.6, 0.3, color="white", alpha=0.95,
-                 edgecolor="black", linewidth=linewidth * 1.5, zorder=4)
+                 edgecolor="black", linewidth=LW_DATA, zorder=4)
     tip = _arrow(center_up + d2 * 0.5, d2 * 1.4, top_color, 5)
     # port letter "O" sits at the arrow's end (the out the turn-left move leads to); "turn left" labels the move
     ax.text(tip[0] + 0.15, tip[1] + 0.06, "O", fontsize=FONT_SIZE, ha="left", va="center", color=top_color)
@@ -1219,8 +806,7 @@ def plot_hole_decision_schematic(ax,
     ax.margins(0.16)
 
 
-def add_biclique_arrows(ax, y_scale, transitions, start_node=19, maze_size=11, H_circle_x=1, V_circle_x=2,
-                         goal_color=plt.cm.RdGy(0.1),  transition_colors=None,
+def add_biclique_arrows(ax, y_scale, transitions, H_circle_x=1, V_circle_x=2,  transition_colors=None,
                          n_nodes=9, arrow_width=0.5, head_width=None, head_length=None):
     """
     Overlay transition arrows on a :func:`plot_schematic_d_graph` layout.
@@ -1242,17 +828,8 @@ def add_biclique_arrows(ax, y_scale, transitions, start_node=19, maze_size=11, H
         Vertical row spacing, matching the underlying d-graph.
     control_colors : list of color or None
         Three control-arrow colors (legacy mode); defaults to a light-to-mid RdGy ramp.
-    start_node : int
-        Corridor index the arrows originate from (legacy mode). ``> maze_size - 1`` means a
-        vertical corridor (arrows point left to the horizontal column), else a horizontal
-        corridor (arrows point right). ``19`` selects the first-biclique offsets, otherwise
-        the second-biclique offsets.
-    maze_size : int
-        Corridors per orientation (11), used to decide the start column (legacy mode).
     H_circle_x, V_circle_x : float
         Data x-coordinates of the horizontal and vertical columns.
-    goal_color : color
-        Color of the single goal arrow (legacy mode); defaults to dark RdGy.
     transitions : iterable of (int, int) or None
         Display-position ``(start, end)`` index pairs to draw arrows for.  When given, the
         general path is taken and the legacy ``start_node`` fan is skipped.
@@ -1267,10 +844,6 @@ def add_biclique_arrows(ax, y_scale, transitions, start_node=19, maze_size=11, H
         independently of the shaft — e.g. a wide head on a thin body. ``None`` keeps
         the equilateral arrow whose head scales with ``arrow_width``.
 
-    Notes
-    -----
-    The ``start_node == 19`` special case encodes the first biclique's key corridor in the
-    reduced Mask-D corridor order; other values fall through to the second-biclique layout.
     """
     for (start, end), color in zip(transitions, transition_colors):
         x0, y0 = node_position(start, H_circle_x, V_circle_x, y_scale, n_nodes)
@@ -1295,10 +868,8 @@ def node_position(node, H_circle_x=1, V_circle_x=3, y_scale=1, n_nodes=5):
 
 
 def plot_corridor_transition_schematic(ax, start, goal, controls, goal_color, control_colors, adj=None,
-                                       n_nodes=9, H_circle_x=1, V_circle_x=2, y_scale=0.5, radius=0.18,
-                                       node_color="tab:grey", bottleneck_color="red", linewidth=LW_DATA,
                                        column_colors=None, outbound=True,
-                                       plot_direction_arrows=False, arrow_color="tab:purple",
+                                       plot_direction_arrows=False,
                                        grey_uninvolved_nodes=False, red_outline_orange=False):
     """
     Schematic of a corridor transition contrast in the parity node layout.
@@ -1323,8 +894,6 @@ def plot_corridor_transition_schematic(ax, start, goal, controls, goal_color, co
     adj : ndarray or None
         Reduced corridor adjacency (display order) for the backdrop graph edges; if
         None, only nodes and arrows are drawn.
-    n_nodes : int, default 9
-        Nodes per column (2*n_nodes total).
     column_colors : (left, right) or None
         Per-column node fill colors (even index -> left, odd -> right). If None,
         all nodes use ``node_color``.
@@ -1335,8 +904,6 @@ def plot_corridor_transition_schematic(ax, start, goal, controls, goal_color, co
     plot_direction_arrows : bool, default False
         If True, overlay the purple ``H->``/``->O`` navigation arrows via
         :func:`add_direction_arrows`, reversed for ``outbound=False`` (homebound).
-    arrow_color : color, default 'tab:purple'
-        Color of the direction arrows.
     grey_uninvolved_nodes : bool, default False
         If True (and ``column_colors`` is given), only the nodes involved in the
         contrast (``start``, ``goal`` and ``controls``) keep their column color;
@@ -1345,6 +912,12 @@ def plot_corridor_transition_schematic(ax, start, goal, controls, goal_color, co
         If True, involved nodes in the orange (odd-index) column get a red outline
         (keeping their orange fill); the goal keeps its ``bottleneck_color`` outline.
     """
+    # Same two-column corridor layout as plot_schematic_d_graph.
+    n_nodes = 9
+    H_circle_x, V_circle_x = 1, 2
+    y_scale, radius = 0.5, 0.18
+    linewidth = LW_DATA
+    node_color, bottleneck_color, arrow_color = "tab:grey", "red", "tab:purple"
     involved = {start, goal, *controls}
 
     def fill_color(node):
@@ -1354,7 +927,7 @@ def plot_corridor_transition_schematic(ax, start, goal, controls, goal_color, co
 
     if adj is not None:
         plot_edges_based_on_adj_mat(ax, adj, H_circle_x=H_circle_x, V_circle_x=V_circle_x,
-                                    y_scale=y_scale, n_nodes=n_nodes, edge_color=node_color, linewidth=linewidth / 2)
+                                    y_scale=y_scale, n_nodes=n_nodes, edge_color=node_color, linewidth=LW_HAIRLINE)
     # corridor nodes
     for node in range(n_nodes * 2):
         x, y = node_position(node, H_circle_x, V_circle_x, y_scale, n_nodes)
@@ -1384,7 +957,7 @@ def plot_corridor_transition_schematic(ax, start, goal, controls, goal_color, co
     ax.axis("off")
 
 
-def plot_circle_with_signal_values(ax, signals, H_circle_x=1, V_circle_x=3, y_scale=1, n_nodes=5, radius=0.2, cmap=plt.cm.plasma):
+def plot_circle_with_signal_values(ax, signals, H_circle_x=1, V_circle_x=3, y_scale=1, n_nodes=5, radius=0.2):
     """
     Color the two-column corridor nodes by a per-node scalar signal.
 
@@ -1406,14 +979,13 @@ def plot_circle_with_signal_values(ax, signals, H_circle_x=1, V_circle_x=3, y_sc
         Nodes per column.
     radius : float
         Node circle radius.
-    cmap : matplotlib.colors.Colormap
-        Colormap mapping signal values to fill colors.
 
     Raises
     ------
     AssertionError
         If any signal exceeds 1 (not normalized) or ``len(signals) != 2 * n_nodes``.
     """
+    cmap = plt.cm.plasma
     assert max(signals) <= 1, "signals must be normalized for cmap"
     assert len(signals) == n_nodes*2, f"Length of signals {len(signals)} must be equal to n_nodes*2 {n_nodes*2}"
     # normalize signal to 0 and 1 for colormap
@@ -1460,7 +1032,7 @@ def plot_edges_based_on_adj_mat(ax, adj, H_circle_x=1, V_circle_x=3, y_scale=1, 
         ax.plot([x1, x2], [y1, y2], color=edge_color, linewidth=linewidth, zorder=10)
 
 
-def plot_goal_signal(ax, goal_signal, xs=None, plot_values=False, cmap=plt.cm.plasma, **kwargs):
+def plot_goal_signal(ax, goal_signal, cmap=plt.cm.plasma, **kwargs):
     """
     Plot the per-corridor goal signal as a colored line-and-scatter trace.
 
@@ -1470,17 +1042,13 @@ def plot_goal_signal(ax, goal_signal, xs=None, plot_values=False, cmap=plt.cm.pl
     goal_signal : sequence of float
         Goal signal per corridor (log scale, as labeled on the y-axis), ordered along the
         corridor sequence.
-    xs : sequence or None
-        X positions; defaults to ``0..len(goal_signal)-1`` (corridor index).
-    plot_values : bool
-        If True, annotate each point with its value to two decimals.
     cmap : matplotlib.colors.Colormap
         Colormap used to color the scatter points by signal magnitude.
     **kwargs
         Forwarded to ``ax.plot`` for the connecting line.
     """
-    if xs is None:
-        xs = np.arange(len(goal_signal))
+    plot_values = False
+    xs = np.arange(len(goal_signal))
     ax.plot(xs, goal_signal, **kwargs)
     colors = get_normalized_color_seq(goal_signal, cmap)
     ax.scatter(xs, goal_signal, color=colors, zorder=10, s=MS_AREA_LARGE)
@@ -1491,8 +1059,7 @@ def plot_goal_signal(ax, goal_signal, xs=None, plot_values=False, cmap=plt.cm.pl
     ax.set_ylabel("Goal signal (log)")
 
 
-def plot_exponential_schematic(ax, func, parameter_names=None, equation_string=None, xs=None,
-                               xlabel=None, ylabel=None,**kwargs):
+def plot_exponential_schematic(ax, func, parameter_names=None, equation_string=None, ylabel=None, linewidth=LW_EMPHASIS, **kwargs):
     """
     Plot an illustrative exponential learning curve annotated with its model equation.
 
@@ -1512,9 +1079,7 @@ def plot_exponential_schematic(ax, func, parameter_names=None, equation_string=N
         ``[$D_0$, $D_\\infty$, $\\delta$]``.
     equation_string : str or None
         LaTeX equation annotation; defaults to the manuscript duration-decay equation.
-    xs : ndarray or None
-        Traverse-number grid; defaults to ``linspace(1, 20, 100)``.
-    xlabel, ylabel : str or None
+    ylabel : str or None
         Axis labels; default to "Traverse #" and "Duration".
     **kwargs
         Forwarded to ``ax.plot``.
@@ -1523,11 +1088,9 @@ def plot_exponential_schematic(ax, func, parameter_names=None, equation_string=N
         parameter_names = [r"$D_0$", r"$D_{\infty}$", r"$\delta$"]
     if equation_string is None:
         equation_string = r"$D_{a,b} = D_{\infty} + \left(D_{0} - D_{\infty}\right)\exp\left[-\delta(b - 1)\right] + \xi^D_{a,b}$"
-    if xs is None:
-        xs = np.linspace(1, 20, 100)
+    xs = np.linspace(1, 20, 100)
 
-    if xlabel is None:
-        xlabel="Traverse #"
+    xlabel="Traverse #"
     if ylabel is None:
         ylabel="Duration"
     # exponential function utils.exponential
@@ -1535,7 +1098,11 @@ def plot_exponential_schematic(ax, func, parameter_names=None, equation_string=N
     d_infty = 5
     k = 0.3
     ys = func(xs, d_infty, d0, k)
-    ax.plot(xs, ys, **kwargs)
+    # Explicit tier: this illustrative curve IS the fitted-curve artist the panel is about,
+    # so it belongs at LW_EMPHASIS. It used to render at 1.5 only because no caller passed a
+    # width and rcParams['lines.linewidth'] happened to be 1.5; that default is now LW_DATA,
+    # which would have silently demoted every curve in curve_fit_supp.
+    ax.plot(xs, ys, linewidth=linewidth, **kwargs)
     ax.text(1, 0.9, equation_string, ha="right", va="top", fontsize=TICK_SIZE, transform=ax.transAxes)
     format_xs_ys(ax, xs, ylim=d0*1.2,xlabel=xlabel, ylabel=ylabel)
     ax.set_xticklabels([])
@@ -1543,8 +1110,7 @@ def plot_exponential_schematic(ax, func, parameter_names=None, equation_string=N
     ax.set_yticklabels([parameter_names[1], parameter_names[0]])
 
 
-def plot_d2_session_timeline(ax, origin=None, mask_list=None, increment=None,
-                             color_dict=None):
+def plot_d2_session_timeline(ax, origin=None):
     """
     Draw the Day-2 counterbalancing design as a text grid of mask sequences per group.
 
@@ -1558,13 +1124,6 @@ def plot_d2_session_timeline(ax, origin=None, mask_list=None, increment=None,
     ax : matplotlib.axes.Axes
     origin : (float, float) or None
         Anchor (x, y) for the grid in data coordinates; defaults to ``(1, 0)``.
-    mask_list : list of str or None
-        The three mask labels to permute; defaults to ``["A", "B", "C"]``. Must have
-        exactly three entries (each row unpacks a 3-tuple permutation).
-    increment : (float, float) or None
-        ``(row_step, col_step)`` spacing in data units; defaults to ``[0.1, 0.06]``.
-    color_dict : dict or None
-        Map mask label -> color; defaults to A=blue, B=red, C=green.
 
     Returns
     -------
@@ -1577,12 +1136,9 @@ def plot_d2_session_timeline(ax, origin=None, mask_list=None, increment=None,
     """
     if origin is None:
         origin = (1, 0)
-    if mask_list is None:
-        mask_list = ["A", "B", "C"]
-    if increment is None:
-        increment = [0.1, 0.06]
-    if color_dict is None:
-        color_dict = {"A": "tab:blue", "B": "tab:red", "C": "tab:green"}
+    mask_list = ["A", "B", "C"]
+    color_dict = {"A": "tab:blue", "B": "tab:red", "C": "tab:green"}
+    increment = [0.1, 0.06]   # vertical offsets: session row, then mask row
 
     all_permutations = list(permutations(mask_list))
     for i, (x, y, z) in enumerate(all_permutations):
@@ -1623,90 +1179,3 @@ def plot_d2_session_timeline(ax, origin=None, mask_list=None, increment=None,
                                     (len(all_permutations)) * increment[0], fill=False, color="black", alpha=0.3))
     return ax
 
-
-def plot_ablation_timeline(ax, increments=None, rotation=30,
-                           condition_color_dict=None):
-    """
-    Draw the olfactory-bulb ablation experimental design as a labeled condition table.
-
-    One row per condition (e.g. Ablated / Sham / Rest, excluding "Recovered"), with columns
-    for treatment (ZnSO4 vs saline) and testing windows (<1 week, >1 month), each cell
-    filled with the condition's text and color.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-    increments : (float, float) or None
-        ``(col_step, row_step)`` spacing in data units; defaults to ``(0.5, 0.02)``.
-    rotation : float
-        Rotation (degrees) of the column header text.
-    condition_color_dict : dict or None
-        Map condition name -> color; defaults to the shared ``ob_condition_color_dict``.
-        The "Recovered" key is excluded from the rows.
-
-    Returns
-    -------
-    matplotlib.axes.Axes
-
-    Raises
-    ------
-    AssertionError
-        If ``increments`` is given but is not a length-2 list/tuple.
-    """
-    if condition_color_dict is None:
-        condition_color_dict = ob_condition_color_dict
-    if increments is None:
-        increments = (0.5, 0.02)
-    else:
-        # make sure increments is a tuple of length 2
-        assert isinstance(increments, (list, tuple)) and len(increments) == 2, "increments must be a tuple or list of length 2"
-
-    xi, yi = increments[0], increments[1]
-
-    group_names = [key for key in condition_color_dict.keys() if key != "Recovered"]
-    group_colors = [condition_color_dict[key] for key in group_names]
-    for i, group in enumerate(group_names):
-        ax.text(-0.2 * xi, i * yi, s=f"{group}", color=group_colors[i], fontsize=TICK_SIZE,
-                horizontalalignment="center")
-        # Add a horizontal dashed line
-        ax.plot([-0.5 * xi, 4 * increments[0]],
-                [(i - yi) * yi, (i - yi) * increments[1]], linestyle="--",
-                color="black", linewidth=LW_HAIRLINE)
-
-    # Add the timeline for each group
-    ## Ablated
-    ax.text(xi, 0, s=r"$\mathregular{ZnSO_4}$", fontsize=TICK_SIZE, horizontalalignment="center")
-    ax.text(2 * xi, 0, s="Yes", fontsize=TICK_SIZE, horizontalalignment="center")
-    ax.text(3 * xi, 0, s="Yes", fontsize=TICK_SIZE, horizontalalignment="center")
-
-    ## Sham
-    ax.text(xi, yi, s="Saline", fontsize=TICK_SIZE, horizontalalignment="center")
-    ax.text(2 * xi, yi, s="Yes", fontsize=TICK_SIZE, horizontalalignment="center")
-    ax.text(3 * xi, yi, s="Yes", fontsize=TICK_SIZE, horizontalalignment="center")
-
-    ## Rest
-    ax.text(xi, 2 * yi, s=r"$\mathregular{ZnSO_4}$", fontsize=TICK_SIZE,
-            horizontalalignment="center")
-    ax.text(2 * xi, 2 * yi, s="No", fontsize=TICK_SIZE, horizontalalignment="center")
-    ax.text(3 * xi, 2 * yi, s="Yes", fontsize=TICK_SIZE, horizontalalignment="center")
-
-    # add column heading
-    ax.text(-0.2 * xi, (len(group_names)-0.5) * yi, s="Group", rotation=rotation, fontsize=TICK_SIZE,
-            horizontalalignment="center")
-    # slant the text to fit the space
-    ax.text(xi, (len(group_names)-0.5) * yi, s="Treatment", rotation=rotation, fontsize=TICK_SIZE,
-            horizontalalignment="center")
-    ax.text(2 * xi, (len(group_names)-0.5) * yi, s="$<$1 week", rotation=rotation, fontsize=TICK_SIZE,
-            horizontalalignment="center")
-    ax.text(3 * xi, (len(group_names)-0.5) * yi, s="$>$1 month", rotation=rotation, fontsize=TICK_SIZE,
-            horizontalalignment="center")
-
-    # Add a vertical line
-    ax.plot([0.3 * xi, 0.3 *xi], [0, len(group_names) * yi], linestyle="--",
-            color="black", linewidth=LW_HAIRLINE)
-
-    # format axis
-    ax.axis("off")
-    ax.set_xlim(left=-xi, right=4 * xi)
-    ax.set_ylim(bottom=-yi / 2, top=(len(group_names) + 1) * yi)
-    return ax

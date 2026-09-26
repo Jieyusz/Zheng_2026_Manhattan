@@ -1,7 +1,7 @@
 # Manhattan Maze — Notation and Symbol Guide
 
-A standalone reference for the mathematical notation used in the Manhattan Maze
-manuscript. It collects every equation and defines every symbol, with units. Intended for
+A standalone reference for the mathematical notation used in the Manhattan Maze manuscript
+(`main.tex`). It collects every equation and defines every symbol, with units. Intended for
 readers, coauthors, and reviewers; it is self-contained and does not require the code.
 
 ## Conventions
@@ -43,11 +43,11 @@ $\theta$ between conditions $A$ and $B$):
 
 $$R_\theta^{(\ell)} = \frac{\theta_A^{(\ell)}}{\theta_B^{(\ell)}}$$
 
-**Eq. 12 — Day-2 / Day-1 parameter ratio** (per session $s$, mask $m$, replicate $\ell$):
+**Eq. 12 — Day 2 / Day 1 parameter ratio** (per session $s$, mask $m$, replicate $\ell$):
 
 $$R_{\theta,s,m}^{(\ell)} = \frac{\theta_{\mathrm{Day~2},s,m}^{(\ell)}}{\theta_{\mathrm{Day~1}}^{(\ell)}}$$
 
-**Eq. 13 — Median Day-2 ratio** (across sessions/masks within a replicate):
+**Eq. 13 — Median Day 2 ratio** (across sessions/masks within a replicate):
 
 $$R_{\theta,\mathrm{median}}^{(\ell)} = \mathrm{median}_{s,m}\left(R_{\theta,s,m}^{(\ell)}\right)$$
 
@@ -68,8 +68,8 @@ $$X_{\mathrm{late}} = X_\infty + (X_0 - X_\infty)\exp\!\left[-k\,(b_{\mathrm{lat
 
 ### Directional transitions in Mask D
 
-**Eq. 3 — Journey-level transition counts** (total corridor $c_i\to c_j$ transitions across all
-bouts $q$ in a journey):
+**Eq. 3 — Journey-level transition counts** (total corridor $c_j\to c_i$ transitions across all
+bouts $q$ in a journey; the row is the destination and the column is the source):
 
 $$N_{i,j} = \sum_q T^{(q)}_{i,j}$$
 
@@ -77,7 +77,7 @@ $$N_{i,j} = \sum_q T^{(q)}_{i,j}$$
 direction-appropriate neighbour of the bottleneck, as the fraction of transitions out of $c_g$
 that enter the bottleneck $c_b$; uniform-choice chance is $1/|\mathcal{N}^{+}(c_g)|$):
 
-$$R_{c_g,c_b} = \frac{N_{c_g,c_b}}{\displaystyle\sum_{k \in \mathcal{N}^{+}(c_g)} N_{c_g,k}}$$
+$$R_{c_g,c_b} = \frac{N_{c_b,c_g}}{\displaystyle\sum_{k \in \mathcal{N}^{+}(c_g)} N_{k,c_g}}$$
 
 ### Traverse similarity in Mask D
 
@@ -117,8 +117,10 @@ $$J_{\mathrm{O,H'}}(r,s) = J\!\left(T^{(\mathrm{O}_r)},T^{(\mathrm{H'}_s)}\right
 
 ### First-order Markov walker (completion time, corridor errors, forward-bias estimate)
 
-Non-learning baseline of `sec:walker` (implemented in `manhattan_maze/random_walk.py`).
-Equation numbers are assigned at manuscript compile time; `\label`s are given for reference.
+Non-learning baseline of `sec:walker` (implemented in `manhattan_maze/random_walk.py`;
+methods and reference values below, and in `docs/data_contracts.md` §13). Equation numbers are
+assigned at `main.tex` compile time. Only four equations carry `\label`s (`eq:transition`,
+`eq:solution`, `eq:endo_maskA`, `eq:endo_maskD`); the rest are referred to by name here.
 
 **Transition rule** (`eq:transition`) — forward bias $\beta \in (0,1]$; the state is a
 directed edge $(j \to i)$ ("at node $i$, arrived from $j$"); move to a neighbour $l$ of $i$
@@ -132,7 +134,7 @@ $$
 normalised over the neighbours of $i$ (forced reversal at a dead end). Collected over all
 directed edges, $S$ is column-stochastic.
 
-**First-passage recurrence** (`eq:recurrence`) — edge-states indexed $u, v$; goal node $e$
+**First-passage recurrence** (unlabelled in `main.tex`) — edge-states indexed $u, v$; goal node $e$
 made absorbing (every state stepping into $e$):
 
 $$
@@ -144,7 +146,7 @@ $\boldsymbol\tau' = (\mathbf I - S'^\top)^{-1}\mathbf 1$, with fundamental matri
 $\mathbf F = (\mathbf I - S'^\top)^{-1}$. The completion time $\bar\tau(\beta)$ averages these
 over the directed edges entering the start node.
 
-**Memoryless special case** (`eq:memoryless`, $\beta = 1/2$) — the chain reduces to a walk
+**Memoryless special case** (unlabelled in `main.tex`; $\beta = 1/2$) — the chain reduces to a walk
 over nodes with $S_{ij} = A_{ij}/\sum_k A_{kj}$.
 
 **Corridor-error identity** — the corridor graph is bipartite, so every step changes the goal
@@ -156,7 +158,7 @@ a fraction in $[0,\tfrac12]$ that approaches the memoryless chance level $\tfrac
 lengthens. ($\mathcal{E}$ is the raw count and $\rho$ its per-step rate; neither uses the
 turn-error symbol $E$.)
 
-**Empirical forward bias** (`eq:prev`, `eq:betahat`) — a direct estimate of $\beta$ from an animal's
+**Empirical forward bias** (unlabelled in `main.tex`) — a direct estimate of $\beta$ from an animal's
 own path, read from the model's reversal probability rather than by inverting the error curve. At an
 interior node of degree $g=\sum_l A_{il}$, the transition rule gives the reversal probability
 
@@ -189,9 +191,11 @@ distance-to-reward $d$ and traverse $b$) — is documented separately in
 guide. The model-free-RL agent has a discount and a learning rate, but its greedy (argmax)
 readout depends only on the *order* in which positions acquire reward value, not on those
 magnitudes; they therefore do not affect the reported prediction — on Mask A or on the Mask-D
-self-play of `fig:algo` — and are omitted from the Methods. Consequently $\gamma$ and $\alpha$
-appear as manuscript symbols only for the endotaxis gain and goal-learning rate (see *Endotaxis
-model parameters* below).
+self-play of `fig:algo`. The symbols themselves are still written out in the Methods: `sec:rl`
+gives the update $Q[s,a] \leftarrow Q[s,a] + \alpha\,(r + \gamma\max_{a'}Q[s',a'] - Q[s,a])$
+and names $\alpha$ the learning rate and $\gamma$ the discount factor. Their *values* are not
+reported, because the prediction does not depend on them. The same two letters are reused for
+the endotaxis gain and goal-learning rate (see *Endotaxis model parameters* below).
 
 ---
 
@@ -205,7 +209,7 @@ model parameters* below).
 | $b$ | Traverse index (Eqs. 1–2) | Positive integer, $b=1$ first traverse |
 | $r$ | Similarity-matrix row index: the $r$-th traverse within a direction (Eqs. 7–10) | Positive integer |
 | $s$ | Session index (Eqs. 12–15); similarity-matrix column index (Eqs. 7–10) | Positive integer |
-| $i$, $j$ | Corridor indices (row = source, column = destination) | 0–21 |
+| $i$, $j$ | Corridor indices (row $i$ = destination, column $j$ = source) | 0–21 |
 | $k$ | Off-diagonal offset in similarity analysis; also the generic rate placeholder in Eq. 16 | Integer ≥ 0 |
 | $m$ | Number of outbound traverses in a session (dimension of $J_{\mathrm{O,O}}$) | Integer ≥ 0 |
 | $n$ | Number of homebound traverses in a session (dimension of $J_{\mathrm{H,H}}$) | Integer ≥ 0 |
@@ -248,10 +252,11 @@ and $E_{a,b}$ is the fraction of those first decisions made in the wrong directi
 exactly two turn outcomes are possible (one correct), so the chance level is exactly 0.5. Scoring one
 first decision per hole makes the denominator the geometry-fixed count of distinct decision holes:
 reversals that re-cross a hole cannot inflate it, and every traverse is directly comparable. This is
-`Bout.count_error(include="first")`, the default. The older pooled scoring is deprecated —
-`include="approach"` pools every crossing (endogenous denominator, inflated by reversals) and
-`include="all"` additionally counts forced errors from perpendicular-corridor crossings whose correct
-direction is unreachable; both emit a `DeprecationWarning`.
+`Bout.count_error`, which scores this measure and no other. The older pooled scorings are not
+published and are no longer reachable through it: scoring every crossing gives an endogenous
+denominator that reversals inflate, and additionally scoring perpendicular-corridor crossings
+counts forced errors whose correct direction is unreachable. Either can still be reconstructed
+from `Bout.get_seq_correctness` when a comparison is wanted.
 
 ### Relative-magnitude estimates (Eqs. 11–16)
 
@@ -259,7 +264,7 @@ direction is unreachable; both emit a `DeprecationWarning`.
 |--------|---------|-------|
 | $\theta$ | Any fitted parameter compared across conditions ($D_0, D_\infty, \delta, E_0, E_\infty, \epsilon$) | (as parameter) |
 | $R_\theta^{(\ell)}$ | Fold-change of $\theta$ between two conditions, per replicate | Ratio |
-| $R_{\theta,s,m}^{(\ell)}$ | Day-2/Day-1 ratio for session $s$, mask $m$ | Ratio |
+| $R_{\theta,s,m}^{(\ell)}$ | Day 2/Day 1 ratio for session $s$, mask $m$ | Ratio |
 | $R_{\theta,\mathrm{median}}^{(\ell)}$ | Median of $R_{\theta,s,m}$ across sessions/masks within a replicate | Ratio |
 | $m$ | Mask condition index (this section) | — |
 | $b_{\max}^{(s)}$ | Highest observed traverse number in session $s$ | Traverse # |
@@ -272,12 +277,12 @@ direction is unreachable; both emit a `DeprecationWarning`.
 | Symbol | Meaning | Units |
 |--------|---------|-------|
 | $T^{(q)}$ | Directed corridor transition matrix for bout $q$ | 22×22 integer matrix |
-| $T^{(q)}_{i,j}$ | Count of $c_i \to c_j$ transitions in bout $q$ | Count ≥ 0 |
+| $T^{(q)}_{i,j}$ | Count of $c_j \to c_i$ transitions in bout $q$ (row = destination, column = source) | Count ≥ 0 |
 | $c_i$, $c_j$ | Corridor labels | Integer 0–21 |
 | $c_b$ | Bottleneck corridor (fixed by mask geometry) | Integer 0–21 |
 | $c_g$ | Bottleneck-adjacent corridor where the choice is scored (direction-specific neighbour of $c_b$: outbound 19, homebound 12) | Integer 0–21 |
 | $N_{i,j}$ | Sum of $T^{(q)}_{i,j}$ across all bouts in one journey | Count |
-| $R_{c_g,c_b}$ | Choice ratio at $c_g$ toward the bottleneck $c_b$ (uniform chance $1/|\mathcal{N}^{+}(c_g)|$) | Fraction 0–1 |
+| $R_{c_g,c_b}$ | Choice ratio at $c_g$ toward the bottleneck $c_b$ (uniform chance $1/|\mathcal{N}^{+}(c_g)|$); written $R_{\mathrm{B}\to j}$ in `main.tex`, with $\mathrm{B}=c_g$ the gateway and $j=c_b$ the target | Fraction 0–1 |
 | $\mathcal{N}^{+}(c_g)$ | Set of corridors reachable in one step from $c_g$ | Set of corridor indices |
 
 ### Adjusted Jaccard similarity (Eqs. 5–10)
@@ -305,7 +310,7 @@ direction is unreachable; both emit a `DeprecationWarning`.
 | $\bar\tau(\beta)$ | Completion time from the start node (averaged over entering edges) | steps (corridor or tile transitions) |
 | $\mathcal{E}(\beta)$ | Expected corridor errors (distance-increasing steps) | count per traverse |
 | $\rho(\beta)$ | Corridor error **rate** $=\mathcal{E}(\beta)/\bar\tau(\beta)$ | Fraction 0–1 (chance ~0.5) |
-| $\hat\beta$ | Empirical forward bias, matching model reversals to observed ($\sum_{t=1}^{N_{\mathrm{dec}}} p_{\mathrm{rev}}(\hat\beta,g_t)=N_{\mathrm{rev}}$, `eq:betahat`); on the linear track $\hat\beta=1-N_{\mathrm{rev}}/N_{\mathrm{dec}}$ | Dimensionless, $(0,1]$ |
+| $\hat\beta$ | Empirical forward bias, matching model reversals to observed ($\sum_{t=1}^{N_{\mathrm{dec}}} p_{\mathrm{rev}}(\hat\beta,g_t)=N_{\mathrm{rev}}$); on the linear track $\hat\beta=1-N_{\mathrm{rev}}/N_{\mathrm{dec}}$ | Dimensionless, $(0,1]$ |
 | $L$ | Shortest-path length from start to goal | holes |
 | $p_{\mathrm{rev}}(\beta,g)$ | Reversal probability at an interior node of degree $g$ (distinct from bout index $p$) | Fraction 0–1 |
 | $g$ | Node (corridor) degree, $g=\sum_l A_{il}$; $g_t=\deg(c_t)$ at decision $t$ | Integer ≥ 1 |
@@ -325,7 +330,7 @@ direction is unreachable; both emit a `DeprecationWarning`.
 The endotaxis goal-learning rate $\alpha$ is distinct from the behavioral learning rates
 $\delta$ (duration) and $\epsilon$ (turn error).
 
-### Model error-rate predictions (`eq:endo_maskA`, `eq:endo_maskD`, `eq:rl_maskA`)
+### Model error-rate predictions (`eq:endo_maskA`, `eq:endo_maskD`, and the unlabelled RL equation in `sec:rl`)
 
 Analytic predictions from the candidate models, plotted against the mouse error curves.
 Corridor error rate uses $\rho$, turn error rate uses $E$ (matching the reserved data
@@ -370,7 +375,7 @@ symbols); where a model predicts the same value for both metrics they are writte
 | Corridor error rate | Fraction of steps that increase goal distance ($\mathcal{E}/\bar\tau$) | Fraction 0–1 (chance ~0.5) |
 | Tile error | Steps (tile resolution) farther from goal: wrong turns, overshooting, backtracking | Count per traverse |
 | Tiles per corridor | Mean tiles traveled within a single corridor visit | Count |
-| Relative performance | Mean in a later session ÷ mean of the same mouse's first-10 Day-1 traverses | Ratio |
+| Relative performance | Mean in a later session ÷ mean of the same mouse's first-10 Day 1 traverses | Ratio |
 
 ### Trajectory vocabulary
 

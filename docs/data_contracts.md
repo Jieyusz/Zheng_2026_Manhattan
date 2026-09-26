@@ -8,20 +8,20 @@ testing, and onboarding. **Do not change numerical behaviour without updating th
 
 ## Table of Contents
 
-- [Coordinate System](#coordinate-system)
-- [§3 bout\_df](#3-bout_df)
-- [§4 tiles\_df](#4-tiles_df)
-- [§5 corridors\_df](#5-corridors_df)
-- [§6 Mask object](#6-mask-object)
-- [§7 metadata CSV](#7-metadata-csv)
-- [§10 Session.reward\_interval\_seconds](#10-sessionreward_interval_seconds)
-- [§12 figure\_data files](#12-figure_data-files)
-- [§13 Random-walk completion metrics](#13-random-walk-completion-metrics-random_walkpy)
-
-Section numbers are those of the full contract and are referenced from docstrings
-throughout the code, so they are kept stable. The sections covering inputs that are not
-distributed with this repository — raw trajectories, the processed-bout cache, room-status
-files, reward files and the `manual_fixes` JSON — are omitted here.
+1. [Coordinate System](#coordinate-system)
+2. [raw\_trajectory\_df](#1-raw_trajectory_df)
+3. [processed\_bout\_df\_list](#2-processed_bout_df_list)
+4. [bout\_df](#3-bout_df)
+5. [tiles\_df](#4-tiles_df)
+6. [corridors\_df](#5-corridors_df)
+7. [Mask object](#6-mask-object)
+8. [metadata CSV](#7-metadata-csv)
+9. [room\_status\_df](#8-room_status_df)
+10. [reward\_df](#9-reward_df)
+11. [Session.reward\_interval\_seconds](#10-sessionreward_interval_seconds)
+12. [manual\_fixes JSON](#11-manual_fixes-json)
+13. [figure\_data files](#12-figure_data-files)
+14. [Random-walk completion metrics](#13-random-walk-completion-metrics-random_walkpy)
 
 ---
 
@@ -43,6 +43,83 @@ The maze is modelled as two logical floors stacked on top of each other.
 
 These defaults are set in `DataLoader.__init__` and are propagated to every `Mask`.
 Changing them redefines what counts as a traverse and invalidates all learning metrics.
+
+---
+
+## 1. `raw_trajectory_df`
+
+**Source**: `data/trajectories/raw/*cpf_df.pickle` (one file per experiment nickname).  
+**Produced by**: DeepLabCut tracking + custom cell-position decoder (external pipeline).  
+**Read by**: `DataLoader._load_raw_trajectory`.
+
+### Schema
+
+| Column | dtype | Allowed values | Notes |
+|--------|-------|---------------|-------|
+| `cell` | `str` | See table below | Label for the maze cell the animal occupies this frame |
+| `frame` | `int64` | ≥ 0, monotonically increasing | Absolute frame index in the video; not reset per session |
+
+### `cell` value vocabulary
+
+| Pattern | Meaning                                                                           |
+|---------|-----------------------------------------------------------------------------------|
+| `"H"` | Animal in home cage chamber (outside maze)                                        |
+| `"HtM"` | Home-to-Maze transition chamber (outside maze and connected to entrance corridor) |
+| `"col-row"` e.g. `"3-7"` | In-maze tile at column 3, row 7                                                   |
+| `"5-10"` | Out port (top of maze)                                                            |
+| `"low_likelihood"` | DLC tracking confidence below threshold                                           |
+| `"outside_ROIs"` | Animal detected outside all regions of interest                                   |
+
+### Invariants
+
+- `frame` is always non-negative and strictly increases across rows.
+- `cell` strings for in-maze tiles always parse as `"int-int"` with both parts in [0, 10].
+- `"HtM"` rows are always excluded before segmentation (`exclude_HtM=True` default).
+- `"low_likelihood"` and `"outside_ROIs"` are dropped in `generate_cell_sequence_df`
+  before condensation into cell-sequence format.
+
+### Failure modes
+
+- Missing or duplicate frame numbers cause incorrect bout timestamps.
+- A `cell` value not in the vocabulary above passes silently through `generate_cell_sequence_df`
+  (the `-` split will raise `ValueError` only later in `bouts_to_tiles_format`).
+- Files from different DLC model versions may have different column names or additional columns;
+  `DataLoader._load_raw_trajectory` reads the entire pickle without schema validation.
+
+---
+
+## 2. `processed_bout_df_list`
+
+**Source**: `data/trajectories/processed/{nn}.pickle`.  
+**Produced by**: `DataLoader._generate_processed_trajectory` → cached to disk.  
+**Read by**: `DataLoader._load_trajectory`.
+
+### Structure
+
+```
+List[                         # sessions (one per mask configuration in the experiment)
+    List[                     # bouts within the session
+        pd.DataFrame          # see bout_df contract (§3)
+    ]
+]
+```
+
+The outer list length equals the number of mask configurations in `Config_label_list` for
+that experiment. The inner list length is the number of valid bouts in that session.
+
+### Invariants
+
+- Session order matches the order of entries in the room-status file and `Config_label_list`.
+- Every inner `DataFrame` satisfies the `bout_df` contract (§3).
+- An empty inner list (zero bouts) is allowed and represents a session with no valid maze runs.
+- The file is regenerated when `force_reprocess=True`; cached files are not invalidated
+  automatically when fix logic changes.
+
+### Failure modes
+
+- Cache staleness: if the QC pipeline or manual-fixes JSON is updated after caching, the
+  on-disk file will contain stale data. Must set `force_reprocess=True` to refresh.
+- Pickle protocol version mismatch between Python versions can cause `UnpicklingError`.
 
 ---
 
@@ -88,8 +165,8 @@ a turn passing through a hole and should be split into two rows by the QC pipeli
 
 ### Failure modes
 
-- `discrete_loc` stored as a `list` instead of `tuple` in older cached files;
-  `bouts_to_tiles_format` creates tuples natively.
+- `discrete_loc` stored as a `list` instead of `tuple` in older cached files. The code
+  calls `tuple(val)` during manual fixes but `bouts_to_tiles_format` creates tuples natively.
 - Frame overlap between consecutive bouts can occur if `_check_first_and_last_coords`
   extends an endpoint by extrapolating with a negative duration.
 - NaN-valued `in_frame`/`out_frame` can appear after `_add_coords` if `new_vals` is
@@ -186,37 +263,42 @@ The `in_frame` is taken from the first tile in the run; `out_frame` from the las
 ## 6. `Mask` object
 
 **Source**: `data/masks/holes_{name}.npy` for hole geometry.
-**Optional special source**: `data/masks/special/{canonical_name}.json` for mask-specific scientific annotations.
 **Instantiated by**: `DataLoader._load_mask`.
 
-The `Mask` object represents the physical maze geometry and the graph derived from that geometry. It should not contain analysis logic. Mask-specific scientific annotations, such as the Mask-D bottleneck structure or the adjusted-Jaccard correction, are stored in `Mask.special`.
+The `Mask` object represents the physical maze geometry and the graph derived from that
+geometry. It contains no analysis logic. Every mask is a plain `Mask`: there is no
+special-JSON side-channel and no `Mask` subclass. Mask-specific behaviour is keyed off
+`Mask.name` — see *Mask-D annotations* below.
+
+All graph products (tile/corridor adjacency, Floyd–Warshall distances, shortest paths) are
+computed at construction time and stored as attributes.
 
 ### Attributes
 
-| Attribute                      | Type                                                                          | Description                                                                                                                                                                                             |
-| ------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`                         | `str`                                                                         | Exact configuration name used by the data loader, e.g. `'O'`, `'A'`, `'B'`, `'C'`, `'D'`, `'E'`, `'F'`, `'AO'`, `'A_flipped'`, `'C_flipped'`, `'D_flipped'`, `'DT'`.                                    |
-| `canonical_name`               | `str`                                                                         | Base mask identity after removing variant suffixes where appropriate, e.g. `'D'` for `'D'`, and optionally for `'D_flipped'` if it shares the same scientific topology after coordinate transformation. |
-| `variant`                      | `str \| None`                                                                 | Variant label such as `'flipped'`, `'reduced'`, or `'test'`. `None` for canonical masks.                                                                                                                |
-| `coordinate_frame`             | `str`                                                                         | Coordinate frame of the mask. Allowed values: `'full_11x11'` or `'reduced_9x9'`.                                                                                                                        |
-| `size`                         | `int`                                                                         | Maze grid dimension. Always 11 in production full-frame masks; 9 after `remove_outskirts()`.                                                                                                            |
-| `holes_coords`                 | `np.ndarray` shape `(n_holes, 2)` dtype `int`                                 | Hole coordinates as `[[col, row], ...]` in the current `coordinate_frame`.                                                                                                                              |
-| `holes_list`                   | `list[tuple[int, int]]`                                                       | Same hole coordinates as a list of `(col, row)` tuples.                                                                                                                                                 |
-| `home_pos`                     | `tuple[int, int]`                                                             | Home port coordinate `(col, row)` in the current `coordinate_frame`. In the full frame this is `(0, 5)`.                                                                                                |
-| `out_pos`                      | `tuple[int, int]`                                                             | Out/reward port coordinate `(col, row)` in the current `coordinate_frame`. In the full frame this is `(5, 9)`.                                                                                          |
-| `home_tile`                    | `int`                                                                         | Tile index of the home port. In the full frame this is 55.                                                                                                                                              |
-| `out_tile`                     | `int`                                                                         | Tile index of the out/reward port. In the full frame this is 225.                                                                                                                                       |
-| `home_corridor`                | `int`                                                                         | Corridor index of the home port. In the full frame this is 5.                                                                                                                                           |
-| `out_corridor`                 | `int`                                                                         | Corridor index of the out/reward port. In the full frame this is 16.                                                                                                                                    |
-| `tiles_adj_mat`                | `np.ndarray` shape `(2 * size * size, 2 * size * size)` dtype `bool` or `int` | Symmetric tile adjacency matrix. Entries indicate adjacency between individual tiles across the two maze layers.                                                                                        |
-| `tiles_shortest_distances`     | `np.ndarray` shape `(2 * size * size, 2 * size * size)` dtype `float64`       | All-pairs shortest-path distances between tiles. Infinite distance indicates disconnected nodes.                                                                                                        |
-| `tiles_shortest_path`          | `list[int]`                                                                   | One shortest tile path from `home_tile` to `out_tile`, including endpoints.                                                                                                                             |
-| `corridors_adj_mat`            | `np.ndarray` shape `(22, 22)` dtype `bool` or `int`                           | Symmetric corridor adjacency matrix. Entries indicate allowed transitions between corridors through holes.                                                                                              |
-| `corridors_shortest_distances` | `np.ndarray` shape `(22, 22)` dtype `float64`                                 | All-pairs shortest-path distances between corridors.                                                                                                                                                    |
-| `corridors_shortest_path`      | `list[int]`                                                                   | One shortest corridor path from `home_corridor` to `out_corridor`, including endpoints.                                                                                                                 |
-| `correct_turns_outbound`       | `dict[tuple[int, int], str]`                                                  | Mapping from hole coordinate to correct allocentric turn direction for outbound H→O traverses. Directions are `'N'`, `'S'`, `'E'`, `'W'`.                                                               |
-| `correct_turns_homebound`      | `dict[tuple[int, int], str]`                                                  | Mapping from hole coordinate to correct allocentric turn direction for homebound O→H traverses.                                                                                                         |
-| `special`                      | `dict \| None`                                                                | Optional mask-specific scientific specification loaded from JSON. For Mask D, this stores bottleneck, biclique, and adjusted-Jaccard information. `None` for ordinary masks.                            |
+| Attribute | Type | Description |
+| --- | --- | --- |
+| `name` | `str` | Exact configuration name used by the data loader, e.g. `'O'`, `'A'`, `'B'`, `'C'`, `'D'`, `'E'`, `'F'`, `'AO'`, `'A_flipped'`, `'C_flipped'`, `'D_flipped'`, `'DT'`. Reduced masks are named `'<original>_reduced'`. |
+| `size` | `int` | Maze grid dimension. 11 for production masks; `size - 2` after `remove_outskirts()`. |
+| `holes_coords` | `np.ndarray` shape `(n_holes, 2)` dtype `int` | Hole coordinates as `[[col, row], ...]`. |
+| `holes_list` | `list[tuple[int, int]]` | Same hole coordinates as `(col, row)` tuples. |
+| `home_coordinates` / `out_coordinates` | `tuple[int, int, int]` | Full `(x, y, z)` port coordinates as passed in by the loader. |
+| `home_pos` / `out_pos` | `tuple[int, int]` | Port coordinate `(col, row)`. In the full frame, `(0, 5)` and `(5, 9)`. |
+| `home_tile` / `out_tile` | `int` | Tile index of each port. In the full frame, 55 and 225. |
+| `home_corridor` / `out_corridor` | `int` | Corridor index of each port. In the full frame, 5 and 16. |
+| `tiles_adj_mat` | `np.ndarray` `(2·size², 2·size²)` | Symmetric tile adjacency matrix across the two maze layers. |
+| `tiles_indices` | `np.ndarray` | Tile index grid for the current frame. |
+| `tiles_shortest_distances` | `np.ndarray` `(2·size², 2·size²)` `float64` | All-pairs shortest-path distances between tiles (`inf` when disconnected). |
+| `tiles_shortest_path` | `list[int]` | One shortest tile path `home_tile` → `out_tile`, inclusive. |
+| `corridors_adj_mat` | `np.ndarray` `(22, 22)` | Symmetric corridor adjacency matrix. |
+| `corridors_shortest_distance` | `np.ndarray` `(22, 22)` `float64` | All-pairs shortest-path distances between corridors. **Singular** — unlike `tiles_shortest_distances`. |
+| `corridors_shortest_path` | `list[int]` | One shortest corridor path `home_corridor` → `out_corridor`, inclusive. |
+| `n_guaranteed_transitions_for_adjusted_jaccard` | `int` (read-only property) | Guaranteed-transition correction for this mask: 3 for `'D'`/`'D_flipped'`, 0 otherwise. |
+
+There are **no** `canonical_name`, `variant`, `coordinate_frame` or `special` attributes, and no
+stored `correct_turns_*` dictionaries. The correct-turn map is computed on demand by the method
+`Mask.get_correct_turns(homebound=False, home=None, goal=None)`, which returns
+`dict[(col, row) -> 'N'|'S'|'E'|'W']` for holes on the shortest path; `correct_approach_map()`
+returns the approach-conditioned form.
 
 ### Indexing and coordinate conventions
 
@@ -225,139 +307,124 @@ The `Mask` object represents the physical maze geometry and the graph derived fr
 * Corridor IDs are integer indices in `[0, 21]`.
 * Internal array indices are 0-based.
 * Manuscript-facing traverse numbers and bout numbers are 1-based.
-* `traverse_idx` means 0-based internal index.
-* `traverse_number` means 1-based display/manuscript number.
-* `bout_idx` means 0-based internal bout index.
-* `bout_number` means 1-based display/manuscript bout number.
-* The symbol (b) is reserved for bout in the manuscript and should not be used as a generic code variable.
+* `traverse_idx` / `bout_idx` mean 0-based internal indices;
+  `traverse_number` / `bout_number` mean 1-based display numbers.
+* The symbol `b` is reserved for the manuscript's traverse index and should not be reused as a
+  generic code variable.
 
 ### Invariants
 
-* `holes_coords` contains only valid maze positions: `col ∈ [0, size - 1]`, `row ∈ [0, size - 1]`.
-* `holes_coords` contains no duplicate coordinates.
+* `holes_coords` contains only valid maze positions: `col, row ∈ [0, size - 1]`, with no duplicates.
 * `holes_list == [tuple(x) for x in holes_coords]`.
-* `tiles_adj_mat` is symmetric.
-* `corridors_adj_mat` is symmetric.
-* `tiles_adj_mat[i, j] = 1` iff tiles `i` and `j` are adjacent within a layer or connected across layers by a valid hole.
+* `tiles_adj_mat` and `corridors_adj_mat` are symmetric.
+* `tiles_adj_mat[i, j] = 1` iff tiles `i` and `j` are adjacent within a layer or connected across
+  layers by a valid hole.
 * `corridors_adj_mat[i, j] = 1` iff corridors `i` and `j` are connected through a valid hole.
-* `tiles_shortest_path[0] == home_tile`.
-* `tiles_shortest_path[-1] == out_tile`.
-* `corridors_shortest_path[0] == home_corridor`.
-* `corridors_shortest_path[-1] == out_corridor`.
-* `corridors_shortest_distances[home_corridor, out_corridor]` equals the minimum number of corridor transitions required to solve the maze.
-* `correct_turns_outbound` and `correct_turns_homebound` are defined in the same coordinate frame as `holes_coords`.
-* If `coordinate_frame == 'reduced_9x9'`, all coordinates and graph products must be recomputed or explicitly transformed. Full-frame and reduced-frame graph products must not be mixed.
+* `tiles_shortest_path[0] == home_tile` and `tiles_shortest_path[-1] == out_tile`.
+* `corridors_shortest_path[0] == home_corridor` and `corridors_shortest_path[-1] == out_corridor`.
+* `corridors_shortest_distance[home_corridor, out_corridor]` equals the minimum number of
+  corridor transitions required to solve the maze.
+* Full-frame and reduced-frame masks must not be mixed in the same graph or corridor-index
+  analysis — corridor indices mean different things in the two frames.
 
 ### Failure modes
 
-* If `data/masks/holes_{name}.npy` is missing for a mask listed in `Config_label_list`, `DataLoader` raises `FileNotFoundError` at construction.
-* If a special JSON file is declared for a mask but missing, `DataLoader` raises `FileNotFoundError` unless special-mask loading is explicitly disabled.
-* If `remove_outskirts()` is called, the returned mask has `coordinate_frame == 'reduced_9x9'`, `variant == 'reduced'`, and a name such as `"{original_name}_reduced"`.
-* Code that mixes full-frame and reduced-frame masks must raise a clear error rather than silently producing incorrect corridor indices.
-* A reduced mask should not be inserted into `DataLoader.masks` under the original full-frame key.
-* Mask-specific analyses must fail loudly if called on a mask without the required `special` fields.
+* If `data/masks/holes_{name}.npy` is missing for a mask listed in `Config_label_list`,
+  `DataLoader` raises `FileNotFoundError` at construction.
+* `remove_outskirts()` returns a **new** `Mask` of size `size - 2` named `'<original>_reduced'`,
+  with all hole coordinates shifted by `-1`. It carries no marker distinguishing it from a
+  full-frame mask beyond the name, so mixing frames fails silently rather than loudly.
+* Holes that fall outside the reduced grid are **kept** by `remove_outskirts()`; the caller is
+  responsible for filtering.
+* A reduced mask must not be inserted into `DataLoader.masks` under the original full-frame key.
 
-### Mask-D special specification
+### Mask-D annotations
 
-Mask D has additional scientific structure and must not be handled by universal constants scattered across the codebase. Its special annotations are stored in:
-
-```text
-data/masks/special/mask_d.json
-```
-
-The generic `Mask` object loads this file into `mask.special` when `canonical_name == 'D'`.
-
-Required Mask-D special fields:
-
-```
-{
-  "canonical_name": "D",
-  "applies_to": ["D"],
-  "topology": {
-    "description": "Mask D contains two highly connected subgraphs connected through bottleneck corridor(s).",
-    "bottleneck_corridors": [],
-    "left_subgraph_corridors": [],
-    "right_subgraph_corridors": [],
-    "excluded_corridors": []
-  },
-  "adjusted_jaccard": {
-    "enabled": true,
-    "n_guaranteed_transitions": 3,
-    "scope": "Mask-D transition-similarity analysis only",
-    "description": "Subtracts guaranteed task-structure transitions before computing adjusted Jaccard similarity."
-  },
-  "transition_analysis": {
-    "uses_directional_transitions": true,
-    "homebound_matrix_is_transposed_for_retrace_similarity": true
-  }
-}
-```
-
-The corridor lists should be filled from the existing values in `manhattan_maze/mask_d.py`. They must not be re-derived independently in multiple scripts.
-
-### Mask-D-specific functions
-
-Mask-D-only logic belongs in a separate module, for example:
+Mask D has additional scientific structure — two bicliques joined through a bottleneck corridor.
+These annotations are **not** stored on the `Mask` object and **not** loaded from JSON. They live
+in one place, as hardcoded constructor defaults:
 
 ```text
-src/manhattan_maze/mask_d.py
+manhattan_maze/mask_d.py  ->  class MaskDSpec
 ```
 
-This module should contain pure functions that consume a generic `Mask` object with a valid `mask.special` field. The generic `Mask` class should not grow Mask-D-only methods.
+`MaskDSpec()` with no arguments encodes the standard Mask-D layout. Every field is overridable,
+but no caller in the repo overrides any of them.
 
-Recommended functions:
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `bottleneck_corridor_indices` | `[1]` | The bottleneck corridor joining the two bicliques |
+| `biclique_1_corridor_indices` | `[5, 13, 3, 15, 7, 17, 9, 19]` | Home-side biclique, in plot order |
+| `biclique_1_groups` | `[[5, 3, 7, 9], [13, 15, 17, 19]]` | The two parts of the home-side K₄,₄ |
+| `biclique_2_corridor_indices` | `[12, 4, 18, 6, 20, 8, 14, 2]` | Out-side biclique, interleaved for visualization |
+| `biclique_2_groups` | `[[14, 18, 20, 12], [4, 6, 8, 2]]` | The two parts of the out-side K₄,₄ |
+| `shortest_path_corridor_indices` | `[5, 19, 1, 12, 2, 16]` | Shortest corridor path, home → out |
+| `unvisited_corridors` | `[0, 10, 11, 21]` | Outskirt corridors excluded from the analysis space |
+| `home_corridor` / `out_corridor` | `[5]` / `[16]` | Port corridors |
+| `out_key_transitions` | `[[19, 1], [1, 12], [2, 16]]` | Bottleneck-crossing transitions scored outbound |
+| `home_key_transitions` | `[[12, 1], [1, 19]]` | Bottleneck-crossing transitions scored homebound |
+| `out_node_set` / `home_node_set` | `(19, 1, [3, 7, 9])` / `(12, 1, [4, 6, 8])` | `(start, goal, control nodes)` for the choice-ratio readout |
+
+Derived at construction: `plot_corridor_order`, `corridor_index_order`,
+`shortest_path_corridor_order`, `corridor_order_operator_array`, and
+`corridor_color_indices_dict` (the per-group colour map used by the Mask-D figures).
+
+Consumed by `manhattan_maze/analysis.py` and by `scripts/plot_d_full.py`, `plot_d_motif.py`,
+`plot_algorithm.py`, `gen_endotaxis.py`, `gen_ac_mem.py`, `defense_plots.py`, among others.
+Removing the outskirt corridors leaves the 18×18 corridor space used by
+`"Wildtype D corridor transition matrices"` (§12).
+
+### Adjusted-Jaccard correction
+
+Mask D's biclique bottleneck forces three transitions on every shortest path, so they must not be
+scored as retracing. The correction is **keyed by mask name, never hardcoded at the call site**:
 
 ```python
-def validate_mask_d(mask: Mask) -> None:
-    """Fail if `mask` is not canonical Mask D or lacks required Mask-D special fields."""
-
-def get_mask_d_bottleneck_corridors(mask: Mask) -> list[int]:
-    """Return Mask-D bottleneck corridor IDs from `mask.special`."""
-
-def get_mask_d_subgraph_corridors(mask: Mask) -> dict[str, list[int]]:
-    """Return Mask-D left/right subgraph corridor IDs from `mask.special`."""
-
-def get_mask_d_adjusted_jaccard_correction(mask: Mask) -> int:
-    """Return the Mask-D guaranteed-transition correction, currently 3."""
-
-def compute_mask_d_adjusted_jaccard(..., mask: Mask) -> float:
-    """Compute Mask-D adjusted Jaccard using the correction declared in `mask.special`."""
-
-def compute_mask_d_bottleneck_preference(..., mask: Mask) -> float:
-    """Compute Mask-D bottleneck preference using bottleneck corridors declared in `mask.special`."""
+# manhattan_maze/mask.py
+N_GUARANTEED_TRANSITIONS_FOR_ADJUSTED_JACCARD = {"D": 3, "D_flipped": 3}
 ```
 
-These functions must raise a clear error when called on non-D masks unless explicitly designed to support a transformed Mask-D variant such as `D_flipped`.
-
-### Mask-D invariants
-
-* Mask-D adjusted Jaccard must not apply a universal hard-coded `-3` correction.
-* The correction is read from `mask.special["adjusted_jaccard"]["n_guaranteed_transitions"]`.
-* The correction applies only to Mask-D transition-similarity analyses.
-* Non-D masks must use standard Jaccard unless a mask-specific correction is explicitly defined.
-* Homebound retracing similarity uses a direction-reversed or transposed homebound transition representation, corresponding to (J_{\mathrm{O,H'}}) in the manuscript.
-* If `D_flipped` is included under the Mask-D family, the JSON must explicitly specify whether the same corridor IDs apply or whether a coordinate/corridor transformation is required.
+* Read it through the `Mask` property `mask.n_guaranteed_transitions_for_adjusted_jaccard`,
+  which returns 0 for any mask absent from the mapping — so non-D masks get standard Jaccard.
+* It is consumed by `similarity.transition_vec_similarity(bmatrix_1, bmatrix_2,
+  n_guaranteed_transitions)`, a **required** parameter with no default, which subtracts it from
+  both the intersection and the union and raises `ValueError` if the adjusted union goes negative.
+* Never subtract a literal `3` at a call site, and never apply the correction to a non-D mask.
+* Homebound retracing similarity uses the transposed homebound transition matrix, corresponding
+  to $J_{\mathrm{O,H'}}$ in the manuscript.
 
 ### Tests
 
-Required tests:
+`tests/test_mask_d_config.py` pins the Mask-D configuration:
 
-1. Loading Mask D attaches a non-null `mask.special`.
-2. Loading non-D masks leaves `mask.special is None`, unless they have their own special JSON.
-3. Mask-D special JSON contains all required fields.
-4. `validate_mask_d(mask_d)` passes for Mask D.
-5. `validate_mask_d(mask_a)` fails clearly for Mask A.
-6. Adjusted Jaccard for Mask D uses `n_guaranteed_transitions == 3`.
-7. Adjusted Jaccard for non-D masks does not silently subtract 3.
-8. `D_flipped` behavior is explicitly tested if it is treated as part of the Mask-D family.
-9. Full-frame and reduced-frame masks cannot be mixed in the same graph or corridor-index analysis.
+1. `test_bottleneck_corridor_matches_the_library_default` — the bottleneck corridor used by the
+   scripts matches `MaskDSpec`'s default.
+2. `test_transition_specs_use_the_constant` — the key-transition specs are derived from the
+   constant rather than re-listed.
+3. `test_mask_d_example_id_indexes_the_pinned_animals` — `config.MASK_D_EXAMPLE_ID` still selects
+   the pinned example animal.
+
+`tests/test_mask_golden.py` pins the mask geometry itself (hole sets and graph products).
 
 ---
 
 ## 7. Metadata CSV
 
-**Path**: `data/manhattan_metadata_published.csv` (included).  
+**Path**: `data/manhattan_metadata_published.csv` — the analysed set, and what
+`scripts/config.py:91` feeds every figure. `data/manhattan_metadata_all.csv` is the superset
+(it additionally holds recordings that reach no figure) and is used only for sensitivity checks.
 **Read by**: `DataLoader._get_metadata`.
+
+> **The published CSV is hand-maintained and has no generator — it *is* the analysis source.**
+> Never regenerate it or re-sort it from `_all`: it carries publication-only `Notes` and its row
+> order feeds `DataLoader.nicknames`. Editing it in a spreadsheet is also hazardous, because a
+> `;` inside `Notes` gets split into phantom trailing columns on round-trip.
+
+> **Known code defect.** `DataLoader.__init__`'s default is still
+> `metadata_filename="manhattan_metadata_wildtype.csv"` (`manhattan_maze/data_loader.py:27`),
+> a file that does not exist in this repo. Every production caller overrides it via
+> `config.DATALOADER_KWARGS`, so the default is unreachable in practice — but a new caller
+> relying on it will fail.
 
 ### Schema
 
@@ -369,6 +436,7 @@ Required tests:
 | `Genotype` | `str` | `'BL6J'`, `'HO'`, `'WT'` | `BL6J` = wildtype control; `HO` = acortical; `WT` = wildtype |
 | `Room` | `str` | free text | Recording room identifier |
 | `Condition` | `str` | `'Single_north'`, etc. | Housing condition |
+| `Experimenter` | `str` | two-letter initials | Experimenter who ran the session; not used computationally |
 | `Config_label_list` | `str` | comma-separated mask names e.g. `"O, A"` | Ordered list of mask configurations applied in this recording |
 | `Notes` | `str` / NaN | free text | Experimenter notes; not used computationally |
 
@@ -399,8 +467,104 @@ incorrect mask names and silently use wrong configurations.
 
 - Trailing whitespace in `Config_label_list` entries produces mask names like `"A "` that
   will not match any key in `DataLoader.masks`, raising `KeyError`.
-- The `Unnamed: 8` column (an artefact of LibreOffice CSV export) is silently retained;
-  `drop_unnamed_column` only removes `Unnamed: 0`.
+- Do not reintroduce a trailing comma on the data lines. Until 2026-09-16 both metadata
+  CSVs ended every line with one, producing a header-less `Unnamed: N` column that
+  `drop_unnamed_column` does not remove (it only strips `Unnamed: 0`). Because that column
+  was header-less and almost entirely empty, spreadsheet sorts and mid-file row inserts
+  auto-detected a range that excluded it, leaving its free-text values frozen at their old
+  line positions and silently re-attached to the wrong animals — this happened at least
+  four times between 2026-05 and 2026-09. Multi-clause notes belong in `Notes`, joined
+  with `"; "`.
+
+---
+
+## 8. `room_status_df`
+
+**Path**: `data/verified_room_status/{nn}*.csv`.  
+**Read by**: `DataLoader._get_room_status`, `_get_session_timestamps`.
+
+### Schema
+
+| Column | dtype | Allowed values | Notes |
+|--------|-------|---------------|-------|
+| *(index)* | `int` | — | Row index; unnamed column, dropped by `drop_unnamed_column` |
+| `Status` | `str` | See below | Event type |
+| `Start_frame` | `int64` | ≥ 0 | Inclusive start frame of the event |
+| `End_frame` | `int64` | ≥ `Start_frame` | Inclusive end frame of the event |
+| `color` | `str` | matplotlib color string | Display color for visualisation; not used computationally |
+
+### `Status` vocabulary
+
+| Pattern | Meaning |
+|---------|---------|
+| `"Change"` | Maze reconfiguration period (excluded from analysis) |
+| `"Configuration_N"` | Active session with mask index N (0-based). N must be sequential. |
+| `"Entry"` | Animal entry event; recorded but not used by current pipeline |
+
+### `_get_session_timestamps` extraction rule
+
+Only rows whose `Status` contains the string `"Configuration"` are used.
+They are matched positionally to `Config_label_list` entries in the metadata.
+
+### Invariants
+
+- The count of `"Configuration_*"` rows must equal `len(Config_label_list)` for the same
+  experiment. Mismatch raises `ValueError` at construction time.
+- `Start_frame` and `End_frame` must be non-overlapping across sessions of the same experiment.
+- Frame numbers are in the same absolute reference as the raw trajectory file.
+
+### Failure modes
+
+- Manual edits to room-status files that change `Start_frame`/`End_frame` require
+  `force_reprocess=True` to take effect (cached processed files are not invalidated).
+- If the room-status file path glob returns multiple files, the **last** one alphabetically
+  is used (implying date-sorted filenames are the convention).
+
+---
+
+## 9. `reward_df`
+
+**Path**: `data/rewards/{nn}*.csv`.  
+**Read by**: `DataLoader._get_reward_df`.
+
+### Schema
+
+| Column | dtype | Allowed values | Notes |
+|--------|-------|---------------|-------|
+| *(index)* | `int` | — | Row index; unnamed column |
+| `rwd_1` | `int64` | ≥ 0 | Frame number of first LED flash (reward trigger) |
+| `rwd_2` | `float64` | ≥ 0 or NaN | Frame number of second LED flash (reward consumed); NaN if missing |
+
+### Semantics
+
+Each row is one reward event. `rwd_1` < `rwd_2` for the same event (reward trigger precedes
+consumption). `rwd_2` may be NaN if the animal did not consume the reward (or the second LED
+was not detected).
+
+### Invariants of the reward table
+
+1. `len(rwd_1) - len(rwd_2) ≤ 1` (at most one extra trigger without consumption).
+2. For all paired rewards: `rwd_2[k] > rwd_1[k]` (consumption after trigger).
+
+These held for every processed session, so the checker that asserted them
+(`DataLoader._validate_rwd_df`) was never wired into the QC pipeline and has
+been removed; the invariants are recorded here as documentation.
+
+### Invariants
+
+- Frame numbers are in absolute video reference (same coordinate as raw trajectory frames).
+- `rwd_2` values are `float64` (not `int64`) because NaN forces pandas to upcast.
+
+### Failure modes
+
+- If `rwd_2` > `rwd_1` for *all* rows is not guaranteed (negative `rwd_differences` are
+  printed as a warning but the data is not rejected).
+- `extract_rwd_intervals_array` flattens both columns and sorts all values together, treating
+  `rwd_1` and `rwd_2` symmetrically. The physical meaning of the combined sorted sequence is
+  "all reward-related LED events", not "number of complete reward cycles".
+- NaN values in `rwd_2` are included in `to_numpy().flatten()` and then filtered by the
+  frame-range mask — NaN comparison with `>=` returns False, so NaN frames are excluded,
+  but this is implicit and untested.
 
 ---
 
@@ -408,8 +572,8 @@ incorrect mask names and silently use wrong configurations.
 
 **Computed by**: `Session.extract_rwd_intervals_array`.  
 **Stored as**: `Session.reward_interval_seconds` (units: **seconds**). The former
-`Session.rwd_int_array` remains as a deprecated read-only alias returning the same array;
-new code, exports, and plot labels must use `reward_interval_seconds`.
+`Session.rwd_int_array` alias has been removed; use `reward_interval_seconds` in code,
+exports, and plot labels.
 
 ### Schema
 
@@ -419,7 +583,7 @@ Each element is the time elapsed between consecutive reward events.
 ### Units
 
 - Values are in **seconds** (frame differences divided by `FPS=30`), made explicit by the
-  attribute name (C7/R3). The earlier "minutes" code comments were a documentation bug and
+  attribute name. The earlier "minutes" code comments were a documentation bug and
   have been removed.
 - Downstream first-hour reward counts therefore use a **3600 s** threshold, e.g.
   `first_hour_rewards = len(rt[rt < 3600])` in `gen_wildtype_two_day_data.py` and the
@@ -436,8 +600,93 @@ Each element is the time elapsed between consecutive reward events.
 
 - Returns `[]` (Python list, not ndarray) when `reward_df` is empty. Code that calls
   `.shape` or numpy operations on the result will fail.
-- NaN in `rwd_2` column is silently excluded, so the event count may be lower than
+- NaN in `rwd_2` column is silently excluded (see §9), so the event count may be lower than
   expected if many rewards went unconsumed.
+
+---
+
+## 11. `manual_fixes` JSON
+
+**Path**: `data/manual_fixes/manual_fixes.json`.  
+**Read by**: `DataLoader.__init__`.
+
+### Top-level structure
+
+```json
+{
+  "Nickname": [ fix_object, fix_object, ... ],
+  ...
+}
+```
+
+Keys are experiment `Nickname` strings. Values are ordered lists of fix objects.
+
+### Fix object schemas
+
+All fix objects share `"type"`, `"session"` (0-based session index), and `"bout"` (0-based
+bout index after prior fixes have been applied).
+
+#### `remove_tile`
+
+| Field | Type | Constraint |
+|-------|------|------------|
+| `"type"` | `str` | `"remove_tile"` |
+| `"session"` | `int` | ≥ 0 |
+| `"bout"` | `int` | ≥ 0 |
+| `"index"` | `int` | tile index within bout (0-based) |
+
+#### `edit_tile`
+
+| Field | Type | Constraint |
+|-------|------|------------|
+| `"type"` | `str` | `"edit_tile"` |
+| `"session"` | `int` | ≥ 0 |
+| `"bout"` | `int` | ≥ 0 |
+| `"index"` | `int` | tile index (0-based) |
+| `"new_vals"` | `object` | keys from `{"discrete_loc"}` only in current data |
+| `"new_vals.discrete_loc"` | `[int, int]` | `[col, row]`, both ∈ [0, 10] |
+
+#### `remove_bout`
+
+| Field | Type | Constraint |
+|-------|------|------------|
+| `"type"` | `str` | `"remove_bout"` |
+| `"session"` | `int` | ≥ 0 |
+| `"bout"` | `int` | ≥ 0 |
+
+#### `merge_bouts`
+
+| Field | Type | Constraint |
+|-------|------|------------|
+| `"type"` | `str` | `"merge_bouts"` |
+| `"session"` | `int` | ≥ 0 |
+| `"start_bout"` | `int` | ≥ 0 |
+| `"end_bout"` | `int` | > `start_bout` |
+
+*(Note: `split_bouts` and `add_bout` are implemented in code but not present in the current
+`manual_fixes.json`.)*
+
+### Application order (critical)
+
+Within one experiment's fix list:
+1. `remove_bout` fixes are sorted by `(session, bout)` **descending** and applied first
+   (to avoid index shifts).
+2. `add_bout`, `merge_bouts`, `split_bouts` are applied in JSON list order.
+3. Tile-level fixes (`remove_tile`, `edit_tile`, `add_tile`) are applied after bout-level
+   fixes. Removals are sorted **descending** by index; additions are applied in order.
+
+**Bout and tile indices in the JSON refer to positions after all prior fixes in the same list
+have been applied.** When editing the JSON manually, indices must be recalculated if any
+earlier fix changes list lengths.
+
+### Failure modes
+
+- No schema validation occurs at load time. An unknown `"type"` key is silently skipped.
+- A `"bout"` index that is out of range after preceding removals causes an `IndexError` at
+  runtime with no indication of which fix entry triggered it.
+- `"discrete_loc"` is stored as a JSON array `[col, row]`; `_apply_manual_coord_fixes`
+  converts it to a `tuple` via `tuple(val)`. If `val` has more than 2 elements the resulting
+  tuple is silently stored and will later cause a downstream coordinate error.
 
 ---
 
@@ -455,18 +704,18 @@ Each element is the time elapsed between consecutive reward events.
 | `pd.DataFrame` | `.parquet` | Tabular data (learning count df, animal masks df, memory metrics) and all example-session/bout tables |
 | Any other object (lists, dicts, fitted-curve tuples) | `.pkl` | Fit results, fit inputs, similarity matrices |
 
-**No live objects (R8).** Caches must not embed live `Session` / `Bout` / `Trajectory`
+**No live objects.** Caches must not embed live `Session` / `Bout` / `Trajectory`
 objects: they fail to unpickle the moment a class moves, and the back-reference chain
 (`Bout.session` -> `Trajectory` -> every other session + the full mask library) makes them
 enormous — a four-bout cache was 14.7 MB for 54 KB of actual bout data. Example sessions and
 traverses are therefore exported as flat tables by `manhattan_maze.plot_data`; see
 *Example-session tables* below.
 
-The one permitted exception is `masks.pkl`, listed in `manhattan_maze.io.R8_PICKLE_ALLOWLIST`
-because `Mask` / `MaskDSpecial` must be *called* as objects downstream (`mask.plot`,
+The one permitted exception is `masks.pkl`, listed in `manhattan_maze.io.LIVE_OBJECT_PICKLE_ALLOWLIST`
+because `Mask` objects must be *called* as objects downstream (`mask.plot`,
 `mask.tiles_shortest_distances`), including by the array-based renderers, which take a `Mask`
-argument. Any other object pickle in the directory is a bug — it would fail to unpickle
-once the class moved.
+argument. `tests/test_figure_cache_objects.py::TestNoLiveObjectsOnDisk` scans the directory and
+fails on any other object pickle.
 
 ### Example-session tables
 
@@ -512,8 +761,8 @@ Examples:
 - `Wildtype A traverse duration.npy`
 - `Control A duration fit input.pkl` (tidy frame + fit metadata; produced by `utils.save_curve_fit_input`, consumed by `gen_curve_fits.py`)
 - `Control A duration fit results.pkl` (bootstrap fit tuple; written by `gen_curve_fits.py`)
-- `Control A duration bootstrap params.parquet` (raw per-iteration bootstrap parameter draws; written by `gen_curve_fits.py`)
-- `Wildtype two day duration param ratios.parquet` (Day2/Day1 within-subject curve-derived ratio CIs; per-metric, plus the combined `Wildtype two day param ratios`) — the `param ratios` key names are retained for cache compatibility
+- `Wildtype two day duration bootstrap params.pkl` (raw per-iteration bootstrap parameter draws; written by `gen_wildtype_two_day_data.py`)
+- `Wildtype two day param ratios.parquet` (Day2/Day1 within-subject curve-derived ratio CIs, all metrics in one table) — the `param ratios` key name is retained for cache compatibility
 - `Wildtype D corridor transition matrices.npy` / `Wildtype D corridor adjacency.npy` (outskirt-removed 18×18 corridor space; written by `gen_endotaxis.py`)
 
 The key string is used as a `dict` key in `figure_data_dict` after `load_all_figure_data`.
@@ -522,8 +771,9 @@ The key string is used as a `dict` key in `figure_data_dict` after `load_all_fig
 `.csv` for human inspection, alongside their canonical `save_modular_data` copy:
 `Acortical_learning_count_df.csv` (mirrors the `"Acortical learning count df"` frame;
 written by `gen_count_df.py` and read back by the acortical producers as the
-learning-count source) and `Acortical_animal_learned_masks_df.csv` (mirrors
-`"Acortical animal learned masks df"`). These `.csv` files are not loaded by
+learning-count source). `Acortical_animal_learned_masks_df.csv` is CSV-*only*: it is read
+by people (it is how the example animals in `defense_gen_four_masks.py` were chosen), so it
+has no `save_modular_data` twin. These `.csv` files are not loaded by
 `load_all_figure_data` (which keys off the `save_modular_data` names); they are
 convenience exports.
 
@@ -534,12 +784,9 @@ convenience exports.
 | `"* traverse duration"` | `(n_animals, n_traverses)` | `float64` | seconds; NaN-padded for shorter sessions |
 | `"* turn error rate"` | `(n_animals, n_traverses)` | `float64` | fraction [0, 1], approach-conditioned; NaN if no scored crossings in bout |
 | `"* traverse speed"` | `(n_animals, n_traverses)` | `float64` | tiles/s |
-| `"* tile error"` | `(n_animals, n_traverses)` | `float64` | count |
-| `"* corridor error"` | `(n_animals, n_traverses)` | `float64` | count |
 | `"* sortie counts"` | `(n_animals, n_rewards)` | `float64` | count of sorties between rewards |
 | `"* sortie count by direction"` | `(n_animals, 2)` | `float64` | mean sorties per journey, split by starting port — columns `[H-H home-start, O-O out-start]` (from `utils.sorties_per_journey_by_direction`) |
 | `"* reward intervals"` | `(n_animals, n_rewards)` | `float64` | seconds (from `get_slice_stats`, not the per-session `reward_interval_seconds`) |
-| `"* first hour reward"` | `(n_animals,)` | `int` | count of rewards within the first 3600 s of the session; stored as a Python list → `.pkl` |
 | `"* first journey timing"` | `(n_animals, 2)` | `float64` | in-maze seconds, columns `[start→first bottleneck, last bottleneck exit→first reward]` (Mask D) |
 | `"* tiles per corridor"` | `(n_animals,)` | `float64` | scalar per animal |
 | `"* average traverse similarity"` | `(n_animals,)` | `float64` | modified Jaccard, [0, 1] |
@@ -555,14 +802,16 @@ convenience exports.
 
 ### Bootstrap parameter draws, ratios, and Mask-D transitions
 
-- **`"<base> bootstrap params"`** (`.parquet`): the raw per-iteration bootstrap parameter
-  draws, one column per parameter — input to cross-group ratio CIs
-  (`utils.bootstrap_ratio_ci` / `bootstrap_summary_ratio_ci`). The two-day key
-  `"Wildtype two day {metric} bootstrap params"` is a `{(session, mask): DataFrame}`
-  dict whose rows are **aligned across groups by a shared animal resample** (within-subject).
-- **`"Wildtype two day {metric} param ratios"`** and the combined **`"Wildtype two day param ratios"`**
+- **`"Wildtype two day {metric} bootstrap params"`** (`.pkl`): the raw per-iteration
+  bootstrap parameter draws, one column per parameter — input to cross-group ratio CIs
+  (`utils.bootstrap_ratio_ci` / `bootstrap_summary_ratio_ci`). It is a
+  `{(session, mask): DataFrame}` dict whose rows are **aligned across groups by a shared
+  animal resample** (within-subject), written by `gen_wildtype_two_day_data.py`.
+  `gen_curve_fits.py` keeps the draws for every *other* fit in memory only: their sole
+  consumers are the ratio tables it builds in the same run.
+- **`"Wildtype two day param ratios"`**
   (`.parquet`): tidy Day2/Day1 **curve-derived** ratio CIs (the `param ratios` key is kept
-  for cache compatibility), columns
+  for cache compatibility), one table covering both metrics, columns
   `[Metric, Parameter, Session, Mask, Ratio, CI_lower, CI_upper, sat_frac_num, sat_frac_den, mask_frac]`;
   the across-combinations summary row uses `Session = Mask = "all"`. The three diagnostic
   columns are per-row saturation/masking fractions (see `docs/ratio_ci_method.md`):
@@ -572,12 +821,15 @@ convenience exports.
   = fraction of paired bootstrap iterations dropped as non-finite when forming that ratio.
   The independent-cohort tables (`"Acortical A genotype param ratios"`,
   `"Acortical generalization param ratios"`) carry the same diagnostic columns with
-  `Comparison` in place of `Session`/`Mask`.
+  `Comparison` in place of `Session`/`Mask`. Every one of these tables is cached in its
+  combined, all-metrics form only; the per-metric tables `gen_curve_fits.py` concatenates
+  are logged but not written.
 - **`"Wildtype two day {metric} tidy"`** (`.parquet`): the tidy per-traverse frame
   (columns `Animal, Session, Mask, b, Value`) written by `gen_wildtype_two_day_data.py`,
   consumed by `gen_curve_fits.py` for the model-free late-window robustness check.
-- **`"Wildtype two day {metric} ratio robustness"`** and the combined
-  **`"Wildtype two day ratio robustness"`** (`.parquet`): diagnostic table cross-checking
+- **`"Wildtype two day {metric} ratio robustness"`** (`.parquet`, per metric — the one
+  per-metric ratio table still cached, because `notebooks/curve_fit_diagnostics.ipynb`
+  reads it directly): diagnostic table cross-checking
   the shipped estimator; columns `[Metric, Comparison, Xlate_ratio, modelfree_ratio,
   rate_masked, rate_masked_hi, rate_unmasked, rate_unmasked_hi]` — the curve-derived
   `X_late` ratio vs a fully model-free late-window ratio, and the rate ratio (median +
@@ -595,9 +847,8 @@ convenience exports.
 - **Additional curve-fit ratio tables.** Beyond the two-day and independent-cohort tables above,
   `gen_curve_fits.py` writes several more ratio tables that share the same tidy ratio-table schema
   (`Ratio, CI_lower, CI_upper` + the `sat_frac_*`/`mask_frac` diagnostics): `"* mask param ratios"`,
-  `"Wildtype day21 mask BC param ratios"`, `"Mask D {metric} genotype param ratios"`, the
-  generalization genotype-ratio tables, and the per-animal `"<base> per-animal params"` (`.parquet`,
-  Control A only). Their table→panel mapping is documented in
+  `"Wildtype day21 mask BC param ratios"`, `"Mask D genotype param ratios"` and
+  `"Control generalization genotype param ratios"`. Their table→panel mapping is documented in
   [`ratio_ci_method.md`](ratio_ci_method.md#table--panel-map) ("Table → panel map").
 
 ### Error-propagation and model-free-RL arrays
@@ -674,26 +925,20 @@ figure walk-through in [`rl_error_propagation.md`](rl_error_propagation.md).
   *before this session's first reward*; those animals already earned rewards on Day 1, so the
   Day-2 curves measure how forward-biased an experienced animal is on re-entering a maze, not
   reward-free structure learning. Only the Day-1 row supports the latent-learning reading.
-  Written by `gen_wildtype_two_day_data.py`; not used by any manuscript figure.
-- **`"Wildtype A hole by hole error rate"`** (`.pkl`): `dict` `{"H-O": [...], "O-H": [...]}`;
-  each value is a list of length `n_holes` (ordered close→far from the corridor start), each
-  element an `(n_animals, n_traverses/2)` `float64` approach-conditioned per-hole turn-error
-  rate ∈ [0, 1] (NaN-padded). **Diagnostic** — written by `gen_wildtype_two_day_data.py`;
-  no active plot consumer.
-- **`"Overnight traverse example …"`** (`.parquet`, four keys): the Day-1-first /
+  Written by `gen_wildtype_two_day_data.py`, consumed by `scripts/defense_plots.py`
+  (slide `43_per_session_forward_bias`); not used by any manuscript figure.
+- **`"Overnight traverse example …"`** (`.parquet`, `tile steps` + `bout meta`): the Day-1-first /
   Day-1-late (10th / 21st) / Day-2.1-first traverses of each example animal, as flat tables
   (see *Example-session tables*). The former nested `[outbound, homebound][set][animal]`
-  structure survives as the `direction` / `set_idx` / `animal_idx` columns on `bout meta` and
-  `manifest`; `label` holds the traverse index. Written by `gen_wildtype_two_day_data.py`,
+  structure survives as the `direction` / `set_idx` / `animal_idx` columns on `bout meta`;
+  `label` holds the traverse index. Written by `gen_wildtype_two_day_data.py`,
   consumed by `plot_day2.py` (fig:day2 example strips), which draws `animal_idx == 0` only.
 
 ### Single-north housing keys
 
 The `"Single north …"` family (written by `gen_wildtype_d_data.py` for the single-north
 housing condition, sessions Day-1 D and Day-2 D/A/C) follows the per-metric patterns above:
-`"Single north {condition} reward intervals"` / `"… sortie counts"` (`(n, 30)`),
-`"Single north {condition} traverse duration"` / `"… traverse turn error rate"` (`(n, 40)`;
-the two Mask-D conditions omit turn error rate), and
+`"Single north Day 2 A traverse turn error rate"` (`(n, 40)`) and
 `"Single north pooled sortie count by direction"` (`(n_sessions, 2)`, columns `[H-H, O-O]`,
 pooled across all single-north sessions — pseudoreplicated, so treated as a paired
 within-session comparison).
@@ -717,7 +962,7 @@ within-session comparison).
   file silently produces a wrong dict key or raises an exception for all subsequent figures.
 - `.pkl` files hold plain containers (lists, dicts, fitted-curve tuples) plus the allowlisted
   `masks.pkl`. Only `masks.pkl` would fail to unpickle after a class move; everything else is
-  format-stable.
+  format-stable. `tests/test_figure_cache_objects.py::TestNoLiveObjectsOnDisk` enforces this.
 - Keys are filename *stems*, so the same key written in two formats (a stale `.pkl` left beside
   its `.npy`/`.parquet` replacement) would resolve by directory order. `load_all_figure_data`
   now raises on duplicate stems rather than silently serving the stale one.
@@ -731,7 +976,8 @@ within-session comparison).
 **Consumed by**: manuscript methods `sec:walker`. **Not persisted** to `data/figure_data/`
 (on-demand scalars, no file schema). Documented here because they are manuscript-facing
 numbers pinned by `tests/test_random_walk.py` — **do not change numerical behaviour without
-updating this document and that test.**
+updating this document and that test.** Full methods write-up: §13 below, plus
+`docs/notation_guide.md` §1 (*First-order Markov walker*) and `main.tex` `sec:walker`.
 
 ### Model and units
 
@@ -767,8 +1013,8 @@ updating this document and that test.**
 | `out_coordinates` | `(5, 9, 1)` | `DataLoader.__init__` | Bout type classification |
 | `sleep_threshold` | 5 s | `Bout.get_duration_s` | All duration values |
 | `min_frames_per_cell` | 1 | `DataLoader.__init__` | Cell sequence condensation |
-| `maze_size` | 11 | `DataLoader.__init__` → `Mask` | All tile/corridor indices |
-| Guaranteed transitions (adjusted Jaccard) | 3 (Mask D only; 0 otherwise) | `utils.transition_vec_similarity(n_guaranteed_transitions=…)` | Similarity matrices |
+| `mask_size` | 11 (`MAZE_SIZE`) | `DataLoader.__init__` → `Mask` | All tile/corridor indices |
+| Guaranteed transitions (adjusted Jaccard) | 3 (Mask D only; 0 otherwise) | `mask.py` → `N_GUARANTEED_TRANSITIONS_FOR_ADJUSTED_JACCARD`, read via `mask.n_guaranteed_transitions_for_adjusted_jaccard`; consumed by `similarity.transition_vec_similarity` | Similarity matrices |
 | Bootstrap iterations | 1000 | `gen_*.py` call sites | CI width reproducibility |
-| Bootstrap random seed | not fixed globally | varies per script (`np.random.seed(0)`) | Reproducibility |
+| Bootstrap random seed | explicit `--seed` CLI argument on each `gen_*.py` (default 0; `gen_wildtype_two_day_data.py` defaults `--seed 2` and adds a separate `--bootstrap-seed 0`) | `gen_*.py` argparse | Reproducibility |
 | Forward-bias convention (random walk) | β=1/2 memoryless, β=1 never-reverse | `random_walk.py` | Completion-time / corridor-error baselines (see §13) |

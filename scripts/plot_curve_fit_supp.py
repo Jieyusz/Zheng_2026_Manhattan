@@ -2,7 +2,7 @@ import numpy as np
 from manhattan_maze import plot_utils, utils
 import matplotlib.pyplot as plt
 import config
-config.set_plot_style()  # apply manuscript matplotlib style (R6)
+config.set_plot_style()
 
 save_path = config.parse_save_path()
 fig_width = 5.8
@@ -29,9 +29,6 @@ plot_utils.plot_exponential_schematic(axes_schematics[1], func=utils.exponential
                             ylabel=r"$E_{a,b}$", color="black")
 
 gs1 = gs0[1].subgridspec(6, 5, hspace=0, wspace=0, width_ratios=[1, 3, 3, 3, 3])
-
-# add an illustration of parameters for the equation
-
 
 def plot_two_day_params_with_ci(axes, fit_results, param_name="D_infty", latex_str=None, ylim=(0, 50)):
     """
@@ -101,9 +98,6 @@ for axes_list, params in zip(duration_axes_list, d_params):
     for ax in axes_list:
         ax.set_xticklabels([])
 # add days
-# Row headings over parameter-comparison panels: these panels carry a value/CI
-# annotation band above their top spine, so the heading hangs the standard TITLE_PAD
-# gap above the *band* rather than above the spine.
 plot_utils.add_panel_title(duration_axes_list[0][0], "Day 1", anchor=config.PARAM_ANNOTATION_Y)
 for i in range(n_sessions-1):
     ax = duration_axes_list[0][i + 1]

@@ -6,13 +6,14 @@ example-animal memory traces shown in the memory panels.
 
 Saved keys
 ----------
-"{gt} Mask A {metric} relative ratio" / "{gt} Mask A {metric} gap data points" : across-day retention ratios + per-animal points.
+"Control Mask A {metric} relative ratio|gap data points" : MERGED Control+Wildtype cohort (ratio re-estimated over pooled sessions; gap-data Genotype column keeps the source cohort).
+"{gt} Mask A {metric} relative ratio" / "{gt} Mask A {metric} gap data points" : across-day retention ratios + per-animal points
+                                                        (un-pooled arms only where a consumer reads them; see UNPOOLED_* below).
 "Acortical Mask A example memory duration|speed|turn error rate|days" : example-animal Mask-A memory traces.
-"Acortical mem traverse example {bout steps|tile steps|bout meta|manifest}" : flat per-bout/per-tile tables
+"Acortical mem traverse example {bout steps|bout meta}" : flat per-bout tables
                                                                        for the first-traverse examples
                                                                        (.parquet); `label` is the *day*.
-"Acortical Mask D example memory bottleneck choice|intervals|days"    : example-animal Mask-D memory traces.
-"Acortical Mask O memory intervals|speeds"                            : Mask-O baseline memory summaries.
+"Acortical Mask O memory intervals"                                   : Mask-O baseline memory summaries.
 See docs/data_contracts.md §12.
 
 Run (m_maze env, from scripts/, repo on PYTHONPATH):
@@ -32,7 +33,7 @@ def main():
     parser.add_argument("-ow", "--overwrite", action=argparse.BooleanOptionalAction)
     parser.add_argument("--seed", type=int, default=0,
                         help="RNG seed for the relative-performance bootstrap CIs; any seed gives "
-                             "qualitatively identical figures (R11). Without it the CIs move every run.")
+                             "qualitatively identical figures. Without it the CIs move every run.")
     args = parser.parse_args()
     overwrite = args.overwrite
 
@@ -86,18 +87,16 @@ def main():
 
     # add day 1:
     memory_example_traverses = [(a_days[0], a_memory_sessions[0].filter("traverse")[0])]+a_first_traverses
-    # R8 replacement: the same traverses as flat per-bout/per-tile tables. Here the meta
+    # The same traverses as flat per-bout/per-tile tables. Here the meta
     # table's `label` column holds the *day* each traverse came from, not a traverse index
     # -- which is why the column is generically named.
     for suffix, table in utils.get_example_bout_tables(
-            memory_example_traverses, cache="Acortical mem traverse example").items():
+            memory_example_traverses, cache="Acortical mem traverse example",
+            subset=("bout steps", "bout meta")).items():
         utils.save_modular_data(f"Acortical mem traverse example {suffix}", table, save_dir,
                                 overwrite=overwrite)
 
     # === Cohorts for the Mask-A memory-vs-gap analysis (acortical / control / wildtype) ===
-    # Read the learning-count table (written by gen_acortical_learning.py) and build
-    # the animal lists whose repeated Mask-A sessions are compared by inter-session gap.
-    # Group A duration gaps for plotting groups
     count_df = pd.read_csv(f"{save_dir}/Acortical_learning_count_df.csv")
     acortical_a_repeated = count_df[count_df.Mask=="A"].Long_term_animal_list.values[0].split(", ")
     t1_df = utils.create_t1_df(bl6j_mdf)
@@ -105,10 +104,6 @@ def main():
     wildtype_a_animals = [string.split("_")[0] for string in wildtype_a_nicknames]
 
     # get the duration array stored:
-    # Normalize the traverse duration based on the average of the first five
-
-    # Helper: build a tidy per-bout dataframe (Animal, Day, Gap, Bout, Value) for one
-    # animal's repeated Mask-A sessions, used as input to the gap-ratio bootstrap.
     def get_metric_df(animal_df, animal, metric, n_rewards=n_first_traverses):
         animal_sessions = utils.get_session_list_from_df(data, animal_df)
         # use the average of the first five as baseline:
@@ -125,12 +120,15 @@ def main():
         return metric_df
 
 
-    day_gaps = [(1, 2), (2, 8), (8, 61)]
+    day_gaps = config.MASK_A_DAY_GAPS
+
+    # Merged reference cohort: the Control and Wildtype arms analysed as one group.
+    pooled_animals = list(control_animals) + list(wildtype_a_animals)
+    assert len(pooled_animals) == len(set(pooled_animals)), "an animal is in both control arms"
+    pooled_source = {**{a: "Sibling" for a in control_animals},
+                     **{a: "Wildtype" for a in wildtype_a_animals}}
 
     # === Build per-animal metric dataframe cache (duration, turn error) ===
-    # Precompute the tidy per-bout dataframes once per animal (with day gaps) so the
-    # bootstrap below can reuse them across genotype/gap combinations.
-    # Build a cache of animal metric dataframes to avoid recomputation
     print("Building metric dataframe cache...")
     metric_df_cache = {}
     for animal in list(acortical_a_repeated) + list(control_animals) + list(wildtype_a_animals):
@@ -149,13 +147,18 @@ def main():
             metric_df_cache[animal][metric] = get_metric_df(animal_df, animal, metric)
 
     # === Memory-vs-gap relative ratio (bootstrap CIs) per metric and genotype ===
-    # For each genotype and inter-session gap range, bootstrap the ratio of the
-    # post-gap session mean to the same animal's baseline (day-0) mean, and also
-    # save per-session ratios; these drive the memory-retention-by-gap panels.
-    # Process bootstrap for each metric and genotype combination
+    # The Sibling and Wildtype arms are the *sources* of the pooled Control cohort, and the
+    # manuscript panels plot Acortical against that pooled arm.  Two consumers still reach
+    # past it, so those un-pooled tables are the only ones still cached: the defense slides
+    # draw per-source relative ratios for duration and turn error rate, and report_panel_n
+    # counts animals off the Wildtype duration/speed gap-data tables.
+    UNPOOLED_RATIO_METRICS = {"duration", "turn error rate"}        # scripts/defense_plots.py
+    UNPOOLED_GAP_METRICS = {"Wildtype": {"duration", "speed"}}      # scripts/report_panel_n.py
+    POOLED_ARMS = ("Acortical", config.POOLED_CONTROL_KEY)
     for metric in ["duration", "turn error rate", "speed"]:
-        for gt, animal_list in zip(["Acortical", "Control", "Wildtype"],
-                                   [acortical_a_repeated, control_animals, wildtype_a_animals]):
+        for gt, animal_list in zip(["Acortical", "Sibling", "Wildtype", config.POOLED_CONTROL_KEY],
+                                   [acortical_a_repeated, control_animals, wildtype_a_animals,
+                                    pooled_animals]):
             ratio_list = []
             metric_list = []
 
@@ -163,7 +166,8 @@ def main():
             for animal in animal_list:
                 if animal in metric_df_cache and metric in metric_df_cache[animal]:
                     animal_metric_df = metric_df_cache[animal][metric].copy()
-                    animal_metric_df["Genotype"] = gt
+                    animal_metric_df["Genotype"] = (pooled_source[animal]
+                                                    if gt == config.POOLED_CONTROL_KEY else gt)
                     metric_list.append(animal_metric_df)
 
             if not metric_list:
@@ -203,53 +207,25 @@ def main():
                 # Save aggregated session data for this gap
                 gap_data_list.append((gap, session_means[['Animal', 'Day', 'SessionMean', 'BaselineMean', 'SessionRatio', 'Genotype']]))
             # Save both the ratio results and the individual data points
-            utils.save_modular_data(f"{gt} Mask A {metric} relative ratio", ratio_list, save_dir, overwrite=overwrite)
-            utils.save_modular_data(f"{gt} Mask A {metric} gap data points", gap_data_list, save_dir, overwrite=overwrite)
-
+            if gt in POOLED_ARMS or metric in UNPOOLED_RATIO_METRICS:
+                utils.save_modular_data(f"{gt} Mask A {metric} relative ratio", ratio_list, save_dir, overwrite=overwrite)
+            if gt in POOLED_ARMS or metric in UNPOOLED_GAP_METRICS.get(gt, ()):
+                utils.save_modular_data(f"{gt} Mask A {metric} gap data points", gap_data_list, save_dir, overwrite=overwrite)
 
 
     # === Supplementary: Mask O overnight memory (reward intervals by gap) ===
-    # For each gap range, take the post-gap Mask-O sessions and save their reward-
-    # interval arrays for the Mask-O memory supplementary panel.
-    # Supplementary: Overnight memory of Mask O
-    day_gaps = [(1, 2), (2, 8), (8, 60)]
+    day_gaps = config.MASK_O_DAY_GAPS
     o_memory_intervals = []
-    o_memory_speeds = []
     for gap in day_gaps:
         _, post_session_df = utils.get_session_df_by_gap_size(acortical_mdf, "O", gap_size=gap)
         # print(f"Acortical sessions: {len(acortical_df)}")
         session_list = utils.get_session_list_from_df(data, post_session_df)
         int_list = []
-        speed_list = []
         for session in session_list:
             int_list.append(session.reward_interval_seconds)
-            speed_list.append(session.filter("traverse").get_bout_stats("speed")[:n_rewards])
-            # count first hour rewards
         array = utils.extract_array(int_list, size=n_rewards) # only take the first 10 rewards
-        speed_array = utils.extract_array(speed_list, size=n_rewards)
         o_memory_intervals.append((gap, array))
-        o_memory_speeds.append((gap, speed_array))
     utils.save_modular_data("Acortical Mask O memory intervals", o_memory_intervals, save_dir, overwrite=overwrite)
-    utils.save_modular_data("Acortical Mask O memory speeds", o_memory_speeds, save_dir, overwrite=overwrite)
-
-    # === Example acortical animal: Mask D memory (intervals & bottleneck choice, animal 073) ===
-    # Across the repeated Mask-D days (dropping a glitched Day-8 session), save per-
-    # reward interval and bottleneck-choice arrays plus the day indices for the
-    # Mask-D example memory panel.
-    # example for mask D
-    d_memory_sessions, d_days = utils.get_animal_repeated_mask_sessions(data, acortical_mdf, animal="073", mask_name="D",
-                                                                        self_day_reference=True)
-    # remove the Day 8 session, list index 2 (which is a glitched session with video recording)
-    d_memory_sessions.pop(2)
-    d_days = np.delete(d_days, 2)
-    # save first traverses
-    d_memory_intervals = [s.get_slice_stats("reward intervals") for s in d_memory_sessions]
-    d_memory_interval_array = utils.extract_array(d_memory_intervals, size=n_rewards)
-    utils.save_modular_data("Acortical Mask D example memory intervals", d_memory_interval_array, save_dir, overwrite=overwrite)
-    d_memory_bottleneck = [s.get_slice_stats("bottleneck choice") for s in d_memory_sessions]
-    d_memory_bottleneck_array = utils.extract_array(d_memory_bottleneck, size=n_rewards)
-    utils.save_modular_data("Acortical Mask D example memory bottleneck choice", d_memory_bottleneck_array, save_dir, overwrite=overwrite)
-    utils.save_modular_data("Acortical Mask D example memory days", d_days, save_dir, overwrite=overwrite)
 
 if __name__ == "__main__":
     main()
