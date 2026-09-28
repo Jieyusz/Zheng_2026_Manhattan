@@ -244,7 +244,15 @@ def main():
         session_list = utils.get_session_list_from_df(data, post_session_df)
         int_list = []
         for session in session_list:
-            int_list.append(session.reward_interval_seconds)
+            # Require a COMPLETE reward record. A session with fewer than
+            # n_rewards rewards has no retention curve to plot, and its few
+            # intervals are not comparable to a full one.
+            intervals = session.reward_interval_seconds
+            if len(intervals) < n_rewards:
+                print(f"  EXCLUDED {session.name}: incomplete Mask O reward record "
+                      f"({len(intervals)} < {n_rewards} rewards)")
+                continue
+            int_list.append(intervals)
         array = utils.extract_array(int_list, size=n_rewards) # only take the first 10 rewards
         o_memory_intervals.append((gap, array))
     utils.save_modular_data("Acortical Mask O memory intervals", o_memory_intervals, save_dir, overwrite=overwrite)

@@ -1,5 +1,5 @@
 Animal,Learned_masks,Failed_masks,Unseen_masks
-830,O,"E, D","F, A, B, C"
+830,O,"E, A, D","F, B, C"
 780,"O, A, B, C, D",,"E, F"
 777,"O, E","A, C, D","F, B"
 735,"O, A, B, C, D",,"E, F"

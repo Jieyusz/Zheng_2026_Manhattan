@@ -204,3 +204,6 @@ M5_d1,M,88,BL6J,C_large,Single_north,AD,"O, D",post preprint v1 addition
 780_p2,F,118,HO,E_small,Single_west,AD,"B, A, C",post preprint v1 addition
 780_q1,F,138,HO,E_small,Single_west,AD,"C, A, B",post preprint v1 addition
 780_q2,F,139,HO,E_small,Single_west,AD,"C, A, D",post preprint v1 addition
+830_a3,M,75,HO,C_large,Single_west,AD,O,post preprint v1 addition. Stopped experiment on this day. Human assisted in Mask O configuration (2 Exit + 2 Entrance flashes).
+830_a4,M,82,HO,C_large,Single_west,AD,"O, E, AO, E","post preprint v1 addition. Remembered Mask O, but didn’t learn Mask E. Using O route for AO"
+830_a5,M,83,HO,C_large,Single_west,AD,"AO, A, DT",post preprint v1 addition. Didn’t learn any masks

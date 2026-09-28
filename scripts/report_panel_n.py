@@ -51,7 +51,9 @@ crosschecks = []
 # n-extraction helpers (each returns an int or None if the key is absent).
 # ---------------------------------------------------------------------------
 def n_array(key):
-    """n = first-axis length of a per-animal metric array."""
+    """
+    n = first-axis length of a per-animal metric array.
+    """
     arr = dd.get(key)
     if arr is None:
         return None
@@ -95,6 +97,50 @@ def n_unique(key, column):
     if table is None:
         return None
     return int(table[column].nunique())
+
+
+def n_animals_with_data(key):
+    """
+    n = distinct animals that contribute a *plotted* point to a gap-data-points table.
+
+    ``<x> gap data points`` payloads are ``[(gap, DataFrame), ...]`` in which one row is one
+    SESSION. ``SessionRatio`` is NaN when the animal has no Day-1 baseline -- it ran the mask,
+    but its baseline session produced no scored traverses. Those rows sit in the table and
+    draw nothing, so a bare ``Animal.nunique()`` over-reports the plotted cohort.
+
+    Concrete case this exists to prevent: animal 780 appears in the Acortical Mask-A memory
+    table with an all-NaN ratio, which made this report claim "Ac 7" for fig:ac_mem_gen B/C
+    while the figure plots 6.
+    """
+    obj = dd.get(key)
+    if obj is None:
+        return None
+    animals = set()
+    for _gap, df in obj:
+        kept = df[df["SessionRatio"].notna()] if "SessionRatio" in df.columns else df
+        animals |= set(kept["Animal"].unique())
+    return len(animals)
+
+
+def mask_o_memory_n():
+    """
+    (animals, sessions) behind the Mask-O memory panel (fig:ac_mem_supp A).
+    """
+    try:
+        ac_mdf = metadata[metadata["Genotype"] == "HO"]
+        animals = set()
+        for gap in config.MASK_O_DAY_GAPS:
+            _, post = utils.get_session_df_by_gap_size(ac_mdf, "O", gap_size=gap)
+            animals |= set(post["Animal"].astype(str).unique())
+        # SESSIONS come from the cached artifact, not from re-running the selector.
+        cached = dd.get("Acortical Mask O memory intervals")
+        if cached is None:
+            return None, None
+        sessions = int(sum(np.asarray(arr).shape[0] for _, arr in cached))
+        return len(animals), sessions
+    except Exception as exc:                                    # pragma: no cover
+        print(f"  WARNING: mask_o_memory_n failed ({exc}); falling back to row count")
+        return None, None
 
 
 def tidy_group_counts(metric):
@@ -311,14 +357,9 @@ def figure4():
 
 def figure5():
     def mem_n(genotype):
-        # distinct animals contributing to the Mask-A memory-vs-gap points
-        obj = dd.get(f"{genotype} Mask A duration gap data points")
-        if obj is None:
-            return None
-        animals = set()
-        for _gap, df in obj:
-            animals |= set(df["Animal"].unique())
-        return len(animals)
+        # Distinct animals that actually PLOT a Mask-A memory-vs-gap point. Animals whose
+        # ratio is NaN (no Day-1 baseline) are present in the table but draw nothing.
+        return n_animals_with_data(f"{genotype} Mask A duration gap data points")
 
     # Fig 5I is a learned-vs-unlearned split of the full Mask-D cohort: "+" = the successful
     # learners (== the Fig 5G fit cohort), "-" = the rest.
@@ -531,17 +572,23 @@ def build_supplementary():
     ])
 
     # S10 — ac_mem_sup.pdf
+    _mask_o_animals, _mask_o_sessions = mask_o_memory_n()
+    if _mask_o_animals is not None:
+        crosschecks.append(("FigS10 A", "Acortical Mask O memory intervals",
+                            _mask_o_sessions, "metadata (distinct animals)", _mask_o_animals,
+                            f"array={_mask_o_sessions} SESSIONS; {_mask_o_animals} distinct animals "
+                            f"(rows are sessions, not animals)"))
+
     def mem_n(g):
-        obj = dd.get(f"{g} Mask A speed gap data points")
-        if obj is None:
-            return None
-        s = set()
-        for _gap, df in obj:
-            s |= set(df["Animal"].unique())
-        return len(s)
+        # Same NaN-ratio guard as Fig 5 B/C -- see n_animals_with_data.
+        return n_animals_with_data(f"{g} Mask A speed gap data points")
     lines += ["### Fig S10 — `ac_mem_sup.pdf` (long-term memory: Mask O & speed)", ""] + table([
         ["A", "Mask O memory intervals across gaps (acortical)",
-         fmt(n_array("Acortical Mask O reward intervals")), "animals (mean +/- shade)", "Acortical Mask O cohort"],
+         (f"{fmt(_mask_o_animals)} animals ({fmt(_mask_o_sessions)} post-break sessions)"
+          if _mask_o_animals is not None
+          else f"{fmt(n_array('Acortical Mask O reward intervals'))} rows"),
+         "SESSIONS (mean +/- shade)",
+         "One row per session, not per animal: an animal can recur within and across gap bins"],
         ["B", "Example acortical Mask-A memory speed", "1", "1 example animal", "One animal across days"],
         ["C", "Relative-speed memory vs gap (by genotype)",
          f"Ac {fmt(mem_n('Acortical'))}, Ct {fmt(mem_n('Control'))}, WT {fmt(mem_n('Wildtype'))}",

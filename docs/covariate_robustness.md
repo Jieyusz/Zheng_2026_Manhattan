@@ -5,13 +5,15 @@ Short answer: **no covariate effect survives correction**, and the models that f
 demonstrably recover the known Mask and Genotype effects at p &lt; 10&#8315;&#8309;.
 
 Source notebook: [`notebooks/covariate_robustness.ipynb`](../notebooks/covariate_robustness.ipynb).
+**Last refreshed 2026-09-28** against the current metadata.
 
-Population: `data/manhattan_metadata_published.csv` (**205 recordings / 74 animals**), the file
+Population: `data/manhattan_metadata_published.csv` (**208 recordings / 74 animals**), the file
 `scripts/config.py` actually feeds the figures. After the session-inclusion floor (below) the
-model table is **465 mask-sessions from 200 recordings / 74 animals**.
+model table is **468 mask-sessions from 202 recordings / 74 animals**. Sensitivity pass on
+`manhattan_metadata_all.csv` (224 recordings / 81 animals → 495 mask-sessions).
 
-Sessions per mask in the model table: A 130, O 101, C 69, D 55, E 43, B 43, F 13, AO 11.
-Excluded slots, never silently: 89 with fewer than 10 traverses, and 6 singleton-mask slots
+Sessions per mask in the model table: A 130, O 102, C 69, D 55, E 43, B 43, AO 13, F 13.
+Excluded slots, never silently: 93 with fewer than 10 traverses, and 7 singleton-mask slots
 (3 `DT`, 1 each `C_flipped`, `D_flipped`, `A_flipped`).
 
 ---
@@ -96,10 +98,10 @@ The same models recover what we already know is true, which is what licenses rea
 
 | effect | estimate | p |
 |---|---|---|
-| Mask O vs A (late duration) | **0.10×** | 1×10⁻¹⁶⁹ |
-| Mask E vs A | 0.25× | 7×10⁻⁴³ |
-| Mask AO vs A | 0.08× | 2×10⁻⁶⁰ |
-| Mask D vs A | 1.34× | 2×10⁻⁴ |
+| Mask O vs A (late duration) | **0.09×** | 4×10⁻¹⁷⁰ |
+| Mask E vs A | 0.25× | 1×10⁻⁴² |
+| Mask AO vs A | 0.09× | 4×10⁻⁶² |
+| Mask D vs A | 1.33× | 2×10⁻⁴ |
 | Acortical vs Wildtype (late turn error) | **+0.104** [+0.046, +0.163] | 5×10⁻⁴ |
 
 ## 4. Result — 0 of 28 tests survive correction
@@ -111,13 +113,13 @@ and the **equivalence bound** each implies: what magnitude the data rule out.
 
 | covariate | effect | rules out | p | p(Holm) |
 |---|---|---|---|---|
-| Sex (M vs F) | 1.06× [0.90, 1.25] | >1.25× | 0.502 | 1.000 |
-| Starting age (per 10 d) | 1.01× [0.95, 1.07] | >1.07× | 0.865 | 1.000 |
-| Room (E_small vs C_large) | 1.07× [0.89, 1.28] | >1.28× | 0.468 | 1.000 |
-| Experimenter AD vs JZ | 1.19× [0.90, 1.58] | >1.58× | 0.225 | 1.000 |
-| Experimenter JH vs JZ | 1.05× [0.79, 1.39] | >1.39× | 0.738 | 1.000 |
-| Experimenter KS vs JZ | 1.41× [1.02, 1.94] | >1.94× | 0.038 | 0.945 |
-| Experimenter RG vs JZ | 0.90× [0.62, 1.31] | >1.62× | 0.570 | 1.000 |
+| Sex (M vs F) | 1.06× [0.90, 1.25] | >1.25× | 0.474 | 1.000 |
+| Starting age (per 10 d) | 1.00× [0.94, 1.07] | >1.07× | 0.923 | 1.000 |
+| Room (E_small vs C_large) | 1.07× [0.89, 1.28] | >1.28× | 0.484 | 1.000 |
+| Experimenter AD vs JZ | 1.21× [0.92, 1.59] | >1.59× | 0.176 | 1.000 |
+| Experimenter JH vs JZ | 1.06× [0.80, 1.39] | >1.39× | 0.689 | 1.000 |
+| Experimenter KS vs JZ | 1.40× [1.02, 1.92] | >1.92× | 0.039 | 0.971 |
+| Experimenter RG vs JZ | 0.90× [0.62, 1.31] | >1.60× | 0.593 | 1.000 |
 
 ### Late turn error rate (the paper's E metric; baseline 0.109)
 
@@ -133,7 +135,7 @@ and the **equivalence bound** each implies: what magnitude the data rule out.
 
 Early summaries behave the same way (full table in the notebook). Across all 28 tests, **four are
 nominally significant before correction and none survives Holm**: Experimenter KS in late turn
-error (p=0.014), early turn error (p=0.004) and late duration (p=0.038), and Sex in early turn
+error (p=0.014), early turn error (p=0.004) and late duration (p=0.039), and Sex in early turn
 error (p=0.018).
 
 ## 5. Confound-restricted refits and nonparametric cross-check
@@ -147,7 +149,7 @@ refit by construction — they ran zero BL6J animals):
 | Experimenter, late turn error | BL6J only (38 animals, 141 sessions) | AD +0.090 p=0.031, JH +0.039 p=0.092, RG −0.004 p=0.880 |
 | Room, late duration | experimenter JH only (30 animals) | 1.11× [0.88, 1.40], p=0.360 |
 | Room, late turn error | experimenter JH only (22 animals) | −0.010 [−0.051, +0.032], p=0.649 |
-| Sex, late duration | BL6J only / mutant colony | 1.20× p=0.091 / 0.95× p=0.654 |
+| Sex, late duration | BL6J only / mutant colony | 1.20× p=0.091 / 0.96× p=0.702 |
 | Sex, late turn error | BL6J only / mutant colony | +0.018 p=0.261 / +0.014 p=0.749 |
 
 Nonparametric cross-check with the repo's own `manhattan_maze/stats.py`, one median per animal on
