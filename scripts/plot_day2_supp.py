@@ -25,7 +25,7 @@ axes_list = [[FIG.add_subplot(gs00[i, j]) for j in range(n_sessions)] for i in r
 # `chance`: a random_walk unit, "turn" for the constant 0.5, or None for a row with no null.
 metrics = [ # (unit, axes, stat, ylim, xlabel, ylabel, chance)
     ("reward intervals", axes_list[0], "mean", 10*60, "Reward #", "Interval (s)", None),
-    ("sortie counts", axes_list[1], "mean", 10, "Reward #", "N(sorties)", None),
+    ("sortie counts", axes_list[1], "mean", 10, "Reward #", "Sorties", None),
     ("speed", axes_list[2], "mean", 4, "Traverse #", "Speed (tiles/s)", None),
     ("duration", axes_list[3], "mean", 150, "Traverse #", "Duration (s)", None),
     ("turn error rate", axes_list[4], "mean", config.ERROR_RATE_YLIM, "Traverse #", "Turn\nerror rate", "turn"),

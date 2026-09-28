@@ -304,9 +304,13 @@ def collect():
     """Run every live figure test. Returns ``(omnibus_rows, pairwise_rows)``."""
     omnibus, pairwise = [], []
 
-    # fig:ac_rapid C -- plot_ac_rapid.py: 2 groups, so no omnibus gate.
-    tpc_a = utils.select_by_prefix(dd, ["Acortical", "Wildtype"],
-                                   "Mask A tiles per corridor")
+    # fig:ac_rapid C -- plot_ac_rapid.py: 2 groups, so no omnibus gate.  The panel compares
+    # Acortical against the POOLED control group (sibling + wildtype), so pool here too:
+    # testing against Wildtype alone reports a different comparison than the plotted asterisk.
+    pooled_tpc, _ = utils.pool_by_prefix(dd, config.POOLED_CONTROL_SOURCES,
+                                         "Mask A tiles per corridor")
+    tpc_a = {"Acortical": dd["Acortical Mask A tiles per corridor"],
+             config.POOLED_CONTROL_LABEL: pooled_tpc}
     pairwise += pairwise_rows("fig:ac_rapid C", tpc_a, paired=False)
 
     # fig:ac_oa_supp A -- plot_ac_oa_supp.py: 3 genotypes, Kruskal-gated.

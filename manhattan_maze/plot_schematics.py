@@ -733,7 +733,7 @@ def plot_hole_decision_schematic(ax,
     read unambiguously.  Each corridor carries a centered round hole, drawn as a horizontal
     ellipse -- a round opening in a horizontal plane projects that way under this isometric
     -- and the two holes are joined by a dashed "climb through hole" link.  Four arrows
-    emanate symmetrically from the holes: proceed / retract along the lower corridor and
+    emanate symmetrically from the holes: proceed / reverse along the lower corridor and
     turn-left / turn-right along the upper corridor.
 
     Parameters
@@ -770,9 +770,9 @@ def plot_hole_decision_schematic(ax,
     tip = _arrow(hole_lo + d1 * 0.5, d1 * 1.4, bottom_color, 3)
     ax.text(tip[0] + 0.12, tip[1] - 0.1, "proceed", fontsize=FONT_SIZE, ha="center", va="top", color=bottom_color)
     tip = _arrow(hole_lo - d1 * 0.5, -d1 * 1, bottom_color, 3)
-    # port letter "H" sits at the arrow's end (the home the retract move leads to); "retract" labels the move
+    # port letter "H" sits at the arrow's end (the home the reverse move leads to); "reverse" labels the move
     ax.text(tip[0] - 0.12, tip[1] + 0.06, "H", fontsize=FONT_SIZE, ha="right", va="center", color=bottom_color)
-    ax.text(tip[0] - 0.12, tip[1] - 0.30, "retract", fontsize=FONT_SIZE, ha="right", va="top", color=bottom_color)
+    ax.text(tip[0] - 0.12, tip[1] - 0.30, "reverse", fontsize=FONT_SIZE, ha="right", va="top", color=bottom_color)
     ax.text(hole_lo[0], hole_lo[1] - 1.15, "horizontal corridor", fontsize=TICK_SIZE,
             ha="center", va="top", color=bottom_color, alpha=0.85)
 

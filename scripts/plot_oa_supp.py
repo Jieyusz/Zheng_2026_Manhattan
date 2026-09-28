@@ -21,6 +21,8 @@ gs00 = gs0[0].subgridspec(1, 5, width_ratios=[1.8, 0.3, 0.6, 0.6, 1], wspace=0.0
 ax_a = FIG.add_subplot(gs00[0])
 ax_a.imshow(plt.imread(f"{config.DATA_DIR}/Top_view_labeled.png"), aspect="equal")
 ax_a.axis("off")
+_img_h = ax_a.get_ylim()[0] # separate panel letter and image
+ax_a.set_ylim(_img_h, -0.06 * _img_h)
 x_min, y_min = 890, 260  # top-left corner of the region to zoom
 width, height = 80, 190  # width and height of the region to zoom
 ax_inset = FIG.add_subplot(gs00[1])
@@ -95,7 +97,7 @@ ax_sorties = FIG.add_subplot(gs20[1])
 sortie_array = figure_data_dict["Wildtype A sortie counts"]
 plot_utils.plot_array_data(ax_sorties, sortie_array, stats_type="mean", scatter_colors=[plot_utils.mask_colors["A"]],
                            line_color=plot_utils.mask_colors["A"], plot_shade=True, connect_scatters=True,
-                           ylabel="N(sorties)", ylim=30)
+                           ylabel="Sorties", ylim=30)
 
 # Panel I: empirical forward bias beta_hat over the merged first journey (Mask A)
 ax_beta = FIG.add_subplot(gs20[2])

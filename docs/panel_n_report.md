@@ -72,11 +72,11 @@ _Fig 1 (Day-1 Mask A learning curve) and Fig 2 (Session 1, Mask A) use the same 
 |---|---|---|---|---|
 | A | Reward raster (acortical + wildtype examples) | Ac 2 + WT 1 | example animals | Illustrative rasters; WT row is the Fig-1D example animal |
 | B | Tile-distance vs time (acortical example) | 1 | 1 example animal | One acortical example session |
-| C | Tiles per corridor (by genotype) | Ac 6, WT 25 | animals (scatter + box) | Two groups: Mann-Whitney U directly (no Kruskal gate) |
+| C | Tiles per corridor (by genotype) | Ac 4, WT 25 | animals (scatter + box) | Two groups: Mann-Whitney U directly (no Kruskal gate) |
 | D | Example outbound/homebound traverses | 1 | 1 example animal (+1 wildtype ref) | Illustrative |
-| E | Duration curve fits (Acortical / WT ref) | Ac 6, WT 25 | animals (bootstrap CI) | Control dropped (n=2 supports neither a CI nor a cohort fit) |
+| E | Duration curve fits (Acortical / WT ref) | Ac 4, WT 25 | animals (bootstrap CI) | Control dropped (n=2 supports neither a CI nor a cohort fit) |
 | F | Turn-error-rate curve fits (same groups) | Ac 4, WT 25 | animals (bootstrap CI) | Same cohorts as E |
-| G | Genotype CI parameter ratios (Wildtype/Acortical) | Ac 6 vs WT 25 | animals (bootstrap ratio CI) | Only Wildtype/Acortical shown (control n too small) |
+| G | Genotype CI parameter ratios (Wildtype/Acortical) | Ac 4 vs WT 25 | animals (bootstrap ratio CI) | Only Wildtype/Acortical shown (control n too small) |
 
 ### Figure 5 — `ac_mem_gen.pdf` (Acortical memory & generalization)
 
@@ -89,7 +89,7 @@ _Fig 1 (Day-1 Mask A learning curve) and Fig 2 (Session 1, Mask A) use the same 
 | E | Generalization turn-error fits (same cohorts) | First A 4, Repeat A 7, B 5, C 6 | animals (bootstrap CI) | Acortical only |
 | F | Generalization CI parameter ratios | see D (First A vs Repeat A/B/C) | animals (bootstrap ratio CI) | Within acortical cohort |
 | G | Mask D duration fits (cross-genotype) | Ac 5, Ct n/a, WT 6 | animals (bootstrap CI) | Mask D across genotypes |
-| H | Mask D bottleneck choice by reward (cross-genotype) | Ac 13 (8 w/ reward data), Ct n/a, WT 7 (6 w/ reward data) | animals (mean +/- shade) | Chance = 0.2; counts = animals attempted (full cohort) |
+| H | Mask D bottleneck choice by reward (cross-genotype) | Ac 5 (5 w/ reward data), Ct n/a, WT 7 (6 w/ reward data) | animals (mean +/- shade) | Chance = 0.2; counts = animals attempted (full cohort) |
 | I | Mask D tiles per corridor (Acortical +/- , Control) | Ac 13 (+ 5 learners / - 8 unlearned), Ct n/a | animals (scatter + box) | Acortical split into learned(+)/unlearned(-) |
 
 ### Figure 6 — `algo.pdf` (Endotaxis algorithm illustration)
@@ -153,11 +153,11 @@ _Anatomical MRI/atlas overlays of the acortical (mutant) mouse — imaging figur
 | A | Mask O tiles per corridor | Ac 15, Ct 9, WT 25 | animals (scatter + box) | Kruskal-Wallis |
 | B | Mask O reward intervals | Ac 15, Ct 9, WT 25 | animals (mean +/- shade) | All three genotypes; WT array is the one fig:oa_supp D plots |
 | C | Mask O sortie counts | Ac 15, Ct 9, WT 25 | animals (mean +/- shade) | All three genotypes |
-| D | Mask A speed | Ac 6, WT 25 | animals (mean +/- shade) | Acortical vs Wildtype |
-| E | Mask A sortie counts | Ac 6, WT 25 | animals (mean +/- shade) | Acortical vs Wildtype |
-| F | Mask A tile error rate | Ac 6, WT 25 | animals (mean +/- shade) | Acortical vs Wildtype |
-| G | Mask A duration | Ac 6, WT 25 | animals (mean +/- shade) | Acortical vs Wildtype |
-| H | Mask A turn error rate | Ac 6, WT 25 | animals (mean +/- shade) | Acortical vs Wildtype |
+| D | Mask A speed | Ac 4, WT 25 | animals (mean +/- shade) | Acortical vs Wildtype |
+| E | Mask A sortie counts | Ac 4, WT 25 | animals (mean +/- shade) | Acortical vs Wildtype |
+| F | Mask A tile error rate | Ac 4, WT 25 | animals (mean +/- shade) | Acortical vs Wildtype |
+| G | Mask A duration | Ac 4, WT 25 | animals (mean +/- shade) | Acortical vs Wildtype |
+| H | Mask A turn error rate | Ac 4, WT 25 | animals (mean +/- shade) | Acortical vs Wildtype |
 | I | Mask A first-journey forward bias | Ac 4, WT 25 | animals (mean +/- SE over journey fraction) | Acortical vs Wildtype; curve arrays are (x, mean, SE), not per-animal rows |
 
 ### Fig S9 — `ac_curve_fit_supp.pdf` (curve-fit params; A-B acortical/wildtype, C-H incl. control)
@@ -184,7 +184,7 @@ _Anatomical MRI/atlas overlays of the acortical (mutant) mouse — imaging figur
 
 ### Fig S11 — `ac_bc_supp.pdf` (acortical generalization in B, C)
 
-_6 panels comparing First A / Repeat A / Mask B / Mask C (acortical raw arrays): reward intervals, sorties, duration, and the turn / corridor / tile error rates. n animals (attempted; with-traverse-data where it differs): First A 6 (4 w/ traverse data), Repeat A 13 (7 w/ traverse data), Mask B 5, Mask C 8 (6 w/ traverse data)._
+_6 panels comparing First A / Repeat A / Mask B / Mask C (acortical raw arrays): reward intervals, sorties, duration, and the turn / corridor / tile error rates. n animals (attempted; with-traverse-data where it differs): First A 4, Repeat A 13 (7 w/ traverse data), Mask B 5, Mask C 8 (6 w/ traverse data)._
 
 ### Fig S12 — `ac_d_supp.pdf` (acortical generalization in D + route similarity)
 
@@ -234,7 +234,7 @@ _6 panels. A-C: Mask-D learning per genotype (matches Fig 5G's learner cohort): 
 | Panel | Array key | shape[0] | Fit-input base | Animal.nunique | Status |
 |---|---|---|---|---|---|
 | Fig3 C | Wildtype D duration | 7 | Wildtype D duration | 6 | array=7 animals attempted; fit-input=6 with traverse data (1 completed 0 traverses) |
-| Fig4 E (Acortical) | Acortical Mask A duration | 6 | Acortical A duration | 4 | array=6 animals attempted; fit-input=4 with traverse data (2 completed 0 traverses) |
+| Fig4 E (Acortical) | Acortical Mask A duration | 4 | Acortical A duration | 4 | OK |
 | FigS10 A | Acortical Mask O memory intervals | 28 | metadata (distinct animals) | 14 | array=28 SESSIONS; 14 distinct animals (rows are sessions, not animals) |
 
 Additional independent anchors: `plot_ac_rapid.py:122` states Acortical A n=4, Wildtype n=25 (control dropped, n=2); producer stdout prints the acortical/control Mask-A counts at selection time.

@@ -64,6 +64,43 @@ def main():
     acortical_a_sub_df = acortical_mdf[acortical_mdf.Animal.isin(acortical_a_animals)]
 
     acortical_first_a = utils.get_first_learning_session(data, acortical_a_sub_df, mask_name="A", strict_first=True, e_trained="No") # using the strict first a for main figure
+
+    def learned_before_other_masks(animal, mask_name="A"):
+        """Did `animal` clear the reward criterion on `mask_name` before meeting any other mask?
+
+        Parameters
+        ----------
+        animal : str
+            Animal id, as in ``acortical_mdf.Animal``.
+        mask_name : str, default "A"
+            Mask whose first-exposure learning is being scored.
+
+        Returns
+        -------
+        bool
+            True if some ``mask_name`` session before the animal's first other mask reached
+            ``utils.HIGH_REWARD_NUMBER`` rewards.
+        """
+        animal_df = utils.get_animal_df(acortical_mdf, animal)
+        mask_seq = animal_df.Mask.to_list()
+        cutoff = next((i for i, m in enumerate(mask_seq) if m not in ("O", mask_name)),
+                      len(mask_seq))
+        for i in range(cutoff):
+            if mask_seq[i] != mask_name:
+                continue
+            row = animal_df.iloc[i]
+            if data[row.Nickname][row.Session_idx]._n_rewards >= utils.HIGH_REWARD_NUMBER:
+                return True
+        return False
+
+    clean_learner = {s.name.split("_")[0]: learned_before_other_masks(s.name.split("_")[0])
+                     for s in acortical_first_a}
+    dropped = [a for a, ok in clean_learner.items() if not ok]
+    if dropped:
+        print(f"  EXCLUDED {sorted(dropped)} from the Mask-A first-exposure cohort: "
+              f"learned Mask A only after other masks")
+    acortical_first_a = [s for s in acortical_first_a if clean_learner[s.name.split("_")[0]]]
+
     print(f"Number of acortical animals in Mask A: {len(acortical_first_a)}")
     [print(s.name) for s in acortical_first_a]
 

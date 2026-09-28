@@ -8,7 +8,11 @@ from collections import Counter
 from manhattan_maze.utils import df_condense_consecutive_repeats, extract_array
 from manhattan_maze.random_walk import reversal_decisions, forward_bias_mle
 
-__all__ = ['create_t1_df', 'select_t1_sessions', 'create_mask_learn_seq_df', 'get_animal_df', 'check_overlap_percentage', 'get_top_patterns', 'get_turn_at_loc', 'get_first_at_loc', 'get_hole_correctness', 'count_error', 'calculate_seq_error', 'calculate_seq_error_rate', 'get_first_learning_session', 'get_animal_repeated_mask_df', 'get_animal_repeated_mask_sessions', 'get_session_df_by_gap_size', 'get_traverse_data_df', 'get_session_list_from_df', 'data_list_to_curve_fit_df', 'get_two_day_data_df', 'extract_x_y_from_data_df', 'get_wildtype_d_sessions', 'get_wildtype_mask_a_nicknames', 'get_d_transition_matrices', 'select_d_transition_dict', 'count_rewards_over_day', 'get_mask_learning_count_df', 'get_animal_learning_masks_df', 'select_biclique_offpath_transitions', 'renormalize_choice_among_arms', 'journey_distance_seq', 'localize_distance_seq', 'observed_n_pos', 'position_error_matrix', 'cohort_position_error_rate', 'hole_error_rate_by_direction', 'sorties_per_journey_by_direction', 'first_journey_corridor_seq', 'first_journey_forward_bias_curve', 'first_traverse_forward_bias', 'pin_example_rows']
+__all__ = ['create_t1_df', 'select_t1_sessions', 'create_mask_learn_seq_df', 'get_animal_df', 'check_overlap_percentage', 'get_top_patterns', 'get_turn_at_loc', 'get_first_at_loc', 'get_hole_correctness', 'count_error', 'calculate_seq_error', 'calculate_seq_error_rate', 'get_first_learning_session', 'get_animal_repeated_mask_df', 'get_animal_repeated_mask_sessions', 'get_session_df_by_gap_size', 'get_traverse_data_df', 'get_session_list_from_df', 'data_list_to_curve_fit_df', 'get_two_day_data_df', 'extract_x_y_from_data_df', 'get_wildtype_d_sessions', 'get_wildtype_mask_a_nicknames', 'get_d_transition_matrices', 'select_d_transition_dict', 'count_rewards_over_day', 'get_mask_learning_count_df', 'get_animal_learning_masks_df', 'select_biclique_offpath_transitions', 'renormalize_choice_among_arms', 'journey_distance_seq', 'localize_distance_seq', 'observed_n_pos', 'position_error_matrix', 'cohort_position_error_rate', 'hole_error_rate_by_direction', 'sorties_per_journey_by_direction', 'first_journey_corridor_seq', 'first_journey_forward_bias_curve', 'first_traverse_forward_bias', 'pin_example_rows', 'HIGH_REWARD_NUMBER']
+
+# A mask counts as "learned" when one session reached 20 rewards.  19.9 rather than 20 so a
+# session that landed exactly on 20 is included despite float comparison.
+HIGH_REWARD_NUMBER = 19.9
 
 
 def create_t1_df(mdf):
@@ -1054,8 +1058,7 @@ def get_mask_learning_count_df(data, sub_mdf):
         ``Long_term_animal_list``, ``Num_long_term_animals``,
         ``Highly_rewarded_animal_list``, ``Num_highly_rewarded_animals``.
     """
-    # 19.9 rather than 20 so a session that reached exactly 20 rewards counts as "high".
-    high_reward_number = 19.9
+    high_reward_number = HIGH_REWARD_NUMBER
     mask_names = ["O", "E", "F", "A", "B", "C", "D"]   # presentation order
     animals = sub_mdf["Animal"].unique().tolist()
     session_df = pd.concat([get_animal_df(sub_mdf, animal) for animal in animals],

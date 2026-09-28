@@ -46,6 +46,7 @@ def main():
     maskd_special_params = mask_d.MaskDSpec()
     n_rewards = 20
     n_first_traverses = 10
+    OTHER_PATH_GRAPH_MASKS = ("B", "C")
     bl6j_mdf = mdf[mdf.Genotype=="BL6J"]
 
     # === Example acortical animal: Mask A memory across repeated days (animal 683) ===
@@ -132,15 +133,39 @@ def main():
     print("Building metric dataframe cache...")
     metric_df_cache = {}
     for animal in list(acortical_a_repeated) + list(control_animals) + list(wildtype_a_animals):
-        animal_df = utils.get_animal_df(mdf, animal)
-        animal_df = animal_df[animal_df.Mask=="A"].reset_index(drop=True)
-        # special treatment for 154_a1 because 154 didn't learn Mask A on the first day
-        # remove first row if animal is 154
-        if animal == "154":
-            animal_df.drop(index=0, inplace=True)
-            animal_df = animal_df.reset_index(drop=True)
+        animal_slots = utils.get_animal_df(mdf, animal)
+        animal_df = animal_slots[animal_slots.Mask=="A"].reset_index(drop=True)
         if animal_df.empty:
             continue
+        # Anchor the baseline on the animal's first session that actually produced traverses.
+        animal_sessions = utils.get_session_list_from_df(data, animal_df)
+        n_traverses = [len(animal_sessions[k].filter("traverse").get_bout_stats("duration"))
+                       for k in animal_df.index]
+        first_with_data = next((i for i, n in enumerate(n_traverses) if n > 0), None)
+        if first_with_data is None:
+            continue  # never traversed Mask A; no baseline to compare against
+        if first_with_data:
+            animal_df = animal_df.iloc[first_with_data:].reset_index(drop=True)
+            n_traverses = n_traverses[first_with_data:]
+            print(f"  {animal}: skipped {first_with_data} leading session(s) with no traverses; "
+                  f"baseline is the first {n_first_traverses} traverses of the next session")
+        if n_traverses[0] < n_first_traverses:
+            print(f"  note: {animal} baseline session has only {n_traverses[0]} traverses "
+                  f"(< {n_first_traverses}); baseline is shorter than the nominal window")
+        # The retention ratio is normalised to the animal's *first encounter* with Mask A
+        baseline_row = animal_df.iloc[0]
+        ordered_slots = animal_slots.sort_values(["Day", "Session_idx"]).reset_index(drop=True)
+        baseline_pos = ordered_slots.index[(ordered_slots.Nickname == baseline_row.Nickname)
+                                           & (ordered_slots.Mask == "A")
+                                           & (ordered_slots.Day == baseline_row.Day)]
+        if len(baseline_pos):
+            prior_path_graph = [m for m in ordered_slots.iloc[:baseline_pos[0]].Mask
+                                if m in OTHER_PATH_GRAPH_MASKS]
+            if prior_path_graph:
+                print(f"  EXCLUDED {animal}: learned {sorted(set(prior_path_graph))} before its "
+                      f"first traversed Mask A ({baseline_row.Nickname}, day "
+                      f"{int(baseline_row.Day)}), so its baseline is not path-graph naive")
+                continue
         animal_df["Gap"] = animal_df["Day"].diff().fillna(0)
         metric_df_cache[animal] = {}
         for metric in ["duration", "turn error rate", "speed"]:
@@ -148,10 +173,7 @@ def main():
 
     # === Memory-vs-gap relative ratio (bootstrap CIs) per metric and genotype ===
     # The Sibling and Wildtype arms are the *sources* of the pooled Control cohort, and the
-    # manuscript panels plot Acortical against that pooled arm.  Two consumers still reach
-    # past it, so those un-pooled tables are the only ones still cached: the defense slides
-    # draw per-source relative ratios for duration and turn error rate, and report_panel_n
-    # counts animals off the Wildtype duration/speed gap-data tables.
+    # manuscript panels plot Acortical against that pooled arm.
     UNPOOLED_RATIO_METRICS = {"duration", "turn error rate"}        # scripts/defense_plots.py
     UNPOOLED_GAP_METRICS = {"Wildtype": {"duration", "speed"}}      # scripts/report_panel_n.py
     POOLED_ARMS = ("Acortical", config.POOLED_CONTROL_KEY)

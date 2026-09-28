@@ -25,7 +25,7 @@ plot_utils.add_panel_title(ax_o, "Mask O", color=plot_utils.mask_colors["O"])
 gs20 = gs0[1].subgridspec(1, 4, width_ratios=[5, 1, 1, 1])
 ax_speed = FIG.add_subplot(gs20[0])
 # plot individual memory
-a_metric_dict = {"Speed (tile/s)": figure_data_dict["Acortical Mask A example memory speed"]}
+a_metric_dict = {"Speed (tiles/s)": figure_data_dict["Acortical Mask A example memory speed"]}
 a_days = figure_data_dict["Acortical Mask A example memory days"]
 plot_utils.plot_individual_memory(ax_speed, a_metric_dict, utils.moving_average, a_days, linewidth=config.LW_DATA, markersize=config.MS_AREA_DEFAULT,)
 ax_speed.set_ylim(0, 6)

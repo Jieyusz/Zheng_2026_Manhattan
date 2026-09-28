@@ -56,7 +56,7 @@ gs0 = FIG.add_gridspec(2, 3)
 
 # row 1: how quickly the Acortical mice re-learn on each new 9-turn mask
 row1_panels = [(acortical_mask_dict("reward intervals"), "Reward #", "Interval (s)", 15 * 60),
-               (acortical_mask_dict("sortie counts"), "Reward #", "N(sorties)", 40),
+               (acortical_mask_dict("sortie counts"), "Reward #", "Sorties", 40),
                (acortical_mask_dict("traverse duration", first_a_metric="duration"),
                 "Traverse #", "Duration (s)", 200)]
 axes_row1 = [FIG.add_subplot(gs0[0, i]) for i in range(3)]

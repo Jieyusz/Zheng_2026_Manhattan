@@ -40,7 +40,7 @@ sortie_counts = {**utils.select_by_prefix(figure_data_dict, config.GENOTYPES[:2]
                                               "Mask O sortie counts"),
                  "Wildtype": figure_data_dict["Wildtype Mask O sortie counts"][:, :20]}
 plot_utils.plot_array_comparison(ax_sortie, sortie_counts, stats_type="mean", xlabel="Reward #", linewidth=config.LW_DATA,
-                                 ylabel="N(sorties)", plot_shade=True, connect_scatters=True, ylim=50)
+                                 ylabel="Sorties", plot_shade=True, connect_scatters=True, ylim=50)
 
 # Mask A results
 POOLED = config.POOLED_CONTROL_LABEL
@@ -63,7 +63,7 @@ plot_utils.add_panel_title(ax_speed, "Mask A", color=plot_utils.mask_colors["A"]
 ax_sorties = FIG.add_subplot(gs10[1])
 at_sorties = {"Acortical": figure_data_dict["Acortical Mask A sortie counts"],
               POOLED: pooled_mask_a("Sibling Mask A sortie counts", "Wildtype A sortie counts")}
-plot_utils.plot_array_comparison(ax_sorties, at_sorties, ylim=60, plot_shade=True, connect_scatters=True, stats_type="mean", ylabel="N(sorties)", linewidth=config.LW_DATA)
+plot_utils.plot_array_comparison(ax_sorties, at_sorties, ylim=60, plot_shade=True, connect_scatters=True, stats_type="mean", ylabel="Sorties", linewidth=config.LW_DATA)
 ax_sorties.get_legend().remove()
 # tile and corridor: per-step error RATES ([0,1], chance ~0.5 at the axis top) replacing the unbounded counts.
 ax_tile_error = FIG.add_subplot(gs10[2])

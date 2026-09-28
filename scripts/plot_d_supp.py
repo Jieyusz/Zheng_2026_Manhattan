@@ -38,7 +38,7 @@ ax_c = FIG.add_subplot(gs10[1])
 sortie_array = figure_data_dict["Wildtype D sortie counts"]
 plot_utils.plot_array_data(ax_c, sortie_array, stats_type="mean", scatter_colors=[plot_utils.mask_colors["D"]],
                            line_color=plot_utils.mask_colors["D"], plot_shade=True, connect_scatters=True,
-                           ylabel="N(sorties)", ylim=60)
+                           ylabel="Sorties", ylim=60)
 ax_c.legend(loc="upper right", bbox_to_anchor=(1, 1), fontsize=plot_utils.TICK_SIZE)
 
 # Add traverse speed

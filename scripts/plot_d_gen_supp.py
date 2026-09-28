@@ -69,7 +69,7 @@ gs0 = FIG.add_gridspec(2, 1, height_ratios=[1, 0.8])
 # row 1: genotype comparison under Mask D
 gs00 = gs0[0].subgridspec(1, 3)
 d_panels = [(mask_d_dict("reward intervals", "reward intervals"), "Reward #", "Interval (s)", 30 * 60),
-            (mask_d_dict("sortie counts", "sortie counts"), "Reward #", "N(sorties)", 30),
+            (mask_d_dict("sortie counts", "sortie counts"), "Reward #", "Sorties", 30),
             (mask_d_dict("traverse duration", "duration"), "Traverse #", "Duration (s)", 300)]
 axes_d = [FIG.add_subplot(gs00[i]) for i in range(3)]
 for i, (ax, (data, xlabel, ylabel, ylim)) in enumerate(zip(axes_d, d_panels)):

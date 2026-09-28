@@ -50,7 +50,7 @@ sortie_counts = {"Acortical E": figure_data_dict["Acortical Mask E sortie counts
                  "Acortical F": figure_data_dict["Acortical Mask F sortie counts"],}
 plot_utils.plot_array_comparison(ax_sortie, sortie_counts, stats_type="mean", xlabel="Reward #",
                               colordict=ef_color_dict,
-                              ylabel="N(sorties)", plot_shade=True, connect_scatters=True, ylim=40)
+                              ylabel="Sorties", plot_shade=True, connect_scatters=True, ylim=40)
 
 # other metrics: sortie count, tcp
 gs20 = gs0[2].subgridspec(1, 2)

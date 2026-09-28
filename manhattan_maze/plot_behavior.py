@@ -667,7 +667,7 @@ def plot_speed_hist(ax, step_df, color, session_span_s, in_maze_end_s, bw=3, tm=
         hist = ax.plot(bin_centers, rate, color=color, **kwargs)
 
     ax.set_xlabel("Time in maze (s)", )
-    ax.set_ylabel(f"{unit.capitalize()}s/s", )
+    ax.set_ylabel(f"Speed ({unit}s/s)", )
     return hist
 
 

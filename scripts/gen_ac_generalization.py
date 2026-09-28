@@ -164,7 +164,8 @@ def main():
     print("Processing Mask D learning data...")
     # bias towards the bottleneck
     for gt, sessions in zip(["Acortical", "Sibling"], [ac_bcd_session_list[-1], ct_bcd_session_list[-1]]):
-        bottleneck_choice = utils.extract_array([s.get_slice_stats(unit="bottleneck choice") for s in sessions], size=n_rewards)
+        choice_sessions = ac_maskd_fit_sessions if gt == "Acortical" else sessions
+        bottleneck_choice = utils.extract_array([s.get_slice_stats(unit="bottleneck choice") for s in choice_sessions], size=n_rewards)
         utils.save_modular_data(f"{gt} Mask D goal transition array", bottleneck_choice, save_dir, overwrite=overwrite)
         # tpc in the first two rewards
         tpc_list = [s.slice_by_traverse_idx(None, 1).get_tiles_per_corridor() for s in sessions]
@@ -175,9 +176,6 @@ def main():
         utils.save_modular_data(f"{gt} Mask D tiles per corridor", np.array(tpc_list), save_dir, overwrite=overwrite)
         # traverse fit:
         data_type = config.CURVE_FIT_SPECS[0][0]  # only fit duration
-        # Control only: this is the "Sibling D" arm of the Mask-D genotype ratio.  The
-        # Acortical side of that ratio is "Acortical D Gen" (learner-only cohort), so an
-        # "Acortical D" fit input would be a second, unused fit of the same sessions.
         if gt != "Acortical":
             td_df = utils.get_traverse_data_df(sessions, data_type)
             utils.save_curve_fit_input(f"{gt} {mask} {data_type}", td_df, data_type, n_rewards, save_dir, overwrite=overwrite)
