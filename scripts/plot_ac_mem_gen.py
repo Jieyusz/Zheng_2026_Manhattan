@@ -24,6 +24,7 @@ a_days = figure_data_dict["Acortical Mask A example memory days"]
 _, ax_a2 = plot_utils.plot_individual_memory(ax_a, a_metric_dict, utils.moving_average, a_days, linewidth=config.LW_DATA, markersize=config.MS_AREA_DEFAULT)
 plot_utils.plot_chance_line(ax_a2, config.TURN_ERROR_CHANCE, color="tab:red")
 ax_a.set_ylim(top=400)
+plot_utils.raise_ylim_to_data([ax_a])  # keep every Day-1 duration point in view (top only)
 ax_a2.set_ylim(top=0.6)
 # add legend
 plot_utils.create_legend_for_double_axes(ax_a, ax_a2, bbox_to_anchor=(-0.02, 0.95), loc="lower left",
@@ -40,24 +41,26 @@ memory_colors = {**plot_utils.genotype_colors,
 MEMORY_SOURCE_STYLES = plot_utils.POOLED_SOURCE_STYLES
 
 duration_axes = [FIG.add_subplot(gs11[0, i]) for i in range(3)]
-ratio_dict = utils.select_by_prefix(figure_data_dict, MEMORY_GROUPS, "Mask A duration relative ratio")
+diff_dict = utils.select_by_prefix(figure_data_dict, MEMORY_GROUPS, "Mask A duration post-pre difference")
 
 raw_mean_dict = utils.select_by_prefix(figure_data_dict, MEMORY_GROUPS, "Mask A duration gap data points")
-plot_utils.plot_relative_memory(duration_axes, ratio_dict, raw_mean_dict, format_title=True,
+plot_utils.plot_relative_memory(duration_axes, diff_dict, raw_mean_dict, format_title=True,
                        day_gaps=config.MASK_A_DAY_GAPS,
-                       ylabel="Relative duration", colordict=memory_colors,
-                       source_styles=MEMORY_SOURCE_STYLES, label_map=MEMORY_LABELS)
+                       ylabel="Δ Duration (s)", colordict=memory_colors,
+                       source_styles=MEMORY_SOURCE_STYLES, label_map=MEMORY_LABELS,
+                       ylim=(-50, 100))
 for ax in duration_axes:
     ax.set_xticklabels([])
 
 # plot errors
 error_axes = [FIG.add_subplot(gs11[1, i]) for i in range(3)]
-error_dict = utils.select_by_prefix(figure_data_dict, MEMORY_GROUPS, "Mask A turn error rate relative ratio")
+error_dict = utils.select_by_prefix(figure_data_dict, MEMORY_GROUPS, "Mask A turn error rate post-pre difference")
 raw_error_dict = utils.select_by_prefix(figure_data_dict, MEMORY_GROUPS, "Mask A turn error rate gap data points")
 plot_utils.plot_relative_memory(error_axes, error_dict, raw_error_dict, format_title=False,
                        day_gaps=config.MASK_A_DAY_GAPS,
-                       ylabel="Relative error", colordict=memory_colors,
-                       source_styles=MEMORY_SOURCE_STYLES, label_map=MEMORY_LABELS)
+                       ylabel="Δ Turn error", colordict=memory_colors,
+                       source_styles=MEMORY_SOURCE_STYLES, label_map=MEMORY_LABELS,
+                       ylim=(-0.25, 0.25))
 for ax in error_axes:
     ax.xaxis.set_tick_params(rotation=45)
 
@@ -143,7 +146,8 @@ plot_utils.plot_array_comparison(ax_d_bottleneck, d_bottleneck, stats_type="mean
 # hide legend
 ax_d_bottleneck.get_legend().remove()
 # add random:
-plot_utils.plot_chance_line(ax_d_bottleneck, 0.2)  # 1/deg(gateway) at the Mask D bottleneck
+# walker null of the per-journey ratio; the series alternates outbound/homebound journeys
+plot_utils.plot_bottleneck_chance_line(ax_d_bottleneck, figure_data_dict["masks"]["D"], "interleaved")
 
 plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.01, 0.71), (0.01, 0.53), (0.44, 0.71), (0.44, 0.53), (0.82, 0.71),
                                    (0.01, 0.3), (0.50, 0.3)])

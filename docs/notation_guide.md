@@ -179,9 +179,14 @@ in $\beta$, $\hat\beta$ is always defined and needs no goal, so it applies to re
 Mask D, where $\rho(\hat\beta)=$ observed rate has no solution.
 
 Reference values (Home → Out, corridor graph): P₁₀ — $\bar\tau(1/2)=81$, $\bar\tau(1)=9$,
-$\mathcal{E}(1/2)=36$, $\mathcal{E}(1)=0$, $\rho(1/2)=0.44$, $\rho(1)=0$; Mask D —
+$\mathcal{E}(1/2)=36$, $\mathcal{E}(1)=0$, $\langle\rho\rangle(1/2)=0.40$, $\langle\rho\rangle(1)=0$; Mask D —
 $\bar\tau(1/2)=166.75$, $\bar\tau(1)=92.587$, $\mathcal{E}(1/2)=80.875$, $\mathcal{E}(1)=43.793$,
-$\rho(1/2)=0.49$, $\rho(1)=0.47$.
+$\langle\rho\rangle(1/2)=0.47$, $\langle\rho\rangle(1)=0.44$.
+
+The error-rate null is the **expected per-traverse rate** $\langle\rho\rangle=E[e/\tau]=\tfrac12(1-L\,E[1/\tau])$,
+$E[1/\tau]=\int_0^1 E[x^{\tau-1}]dx$ (`random_walk.expected_error_rate`), matching the data's mean of
+per-traverse rates. It is NOT $\mathcal{E}/\bar\tau$ (0.44 / 0.49 / 0.47 above, superseded 2026-11-27): that
+ratio of expectations weights each walk by its length (Jensen gap).
 
 **Related null model.** A second, learning-based null — the model-free-RL
 error-propagation staircase (backward propagation of error from the reward, indexed by
@@ -372,7 +377,7 @@ symbols); where a model predicts the same value for both metrics they are writte
 | Traverse duration | Active traversal time, capped at 5 s/tile to remove immobility | seconds |
 | Turn error rate | Fraction of distinct decision holes whose first shortest-path-corridor crossing turned off the shortest-path direction (first-decision per hole, approach-conditioned; chance 0.5) | Fraction 0–1 |
 | Corridor error | Steps into a corridor farther from the goal port | Count per traverse |
-| Corridor error rate | Fraction of steps that increase goal distance ($\mathcal{E}/\bar\tau$) | Fraction 0–1 (chance ~0.5) |
+| Corridor error rate | Fraction of steps that increase goal distance, per traverse (errors / steps) | Fraction 0–1 (walker null $\langle\rho\rangle$: corridor 0.40 A/B/C, 0.47 D; tile ~0.49) |
 | Tile error | Steps (tile resolution) farther from goal: wrong turns, overshooting, backtracking | Count per traverse |
 | Tiles per corridor | Mean tiles traveled within a single corridor visit | Count |
 | Relative performance | Mean in a later session ÷ mean of the same mouse's first-10 Day 1 traverses | Ratio |

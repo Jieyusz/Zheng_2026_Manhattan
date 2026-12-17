@@ -9,7 +9,7 @@ from scipy.optimize import curve_fit
 import warnings
 from manhattan_maze.utils import exponential_func
 
-__all__ = ['get_bootstrap_curve_confidence_intervals', 'fit_traverse_data_df_with_bootstrap', 'fit_grouped_data_df_with_bootstrap', 'fit_grouped_data_df_with_shared_bootstrap', 'bootstrap_ratio_ci', 'bootstrap_summary_ratio_ci', 'relative_performance', 'ALPHA', 'BOOTSTRAP_ITERATIONS']
+__all__ = ['get_bootstrap_curve_confidence_intervals', 'fit_traverse_data_df_with_bootstrap', 'fit_grouped_data_df_with_bootstrap', 'fit_grouped_data_df_with_shared_bootstrap', 'bootstrap_ratio_ci', 'bootstrap_summary_ratio_ci', 'relative_performance', 'post_pre_difference', 'ALPHA', 'BOOTSTRAP_ITERATIONS']
 
 #: Two-sided significance level for every bootstrap CI reported in the paper (95% CI).
 #: Recorded into each fit's summary frame as ``alpha`` / ``confidence_level``.
@@ -530,6 +530,100 @@ def bootstrap_summary_ratio_ci(numerator_samples_list, denominator_samples,
     )
 
 
+def post_pre_difference(raw_with_baseline_df, n_iterations=1000, n_rewards=10, seed=None):
+    """
+    Post-minus-pre metric difference with a two-level (session, bout) bootstrap CI.
+
+    Computes ``mean(post values) - mean(pre values)`` over the pooled per-bout values,
+    with a hierarchical bootstrap confidence interval. Used for the memory-vs-gap
+    panels (``gen_ac_mem.py``: pre = last 10 traverses of the session before a gap,
+    post = first 10 traverses of the session after it) and the tray swap
+    (``gen_olfaction.py``: pre = last 10 pre-swap traverses, post = first 10
+    post-swap traverses).
+
+    Pre rows are those with ``Day == 0``; every other ``Day`` value is treated as a
+    post row, so the caller encodes the contrast through the ``Day`` column. Each
+    distinct ``(Animal, Day)`` pair is one resampling unit (one session), so a caller
+    with several pre sessions per animal gives each its own ``Animal`` key.
+
+    Parameters
+    ----------
+    raw_with_baseline_df : pd.DataFrame
+        Tidy per-bout frame with columns ``Animal`` (str), ``Day`` (int; 0 = pre),
+        and ``Value`` (float, the per-bout metric). Additional columns are ignored.
+    n_iterations : int, default 1000
+        Number of bootstrap iterations.
+    n_rewards : int, default 10
+        Per-``(animal, day)`` bout-resample cap; each resampled session contributes
+        ``min(n_bouts, n_rewards)`` bouts per iteration.
+    seed : int or None, default None
+        Seed for the hierarchical resampling RNG.  ``None`` draws from the global
+        NumPy RNG, which makes the returned CI differ on every run; pass an int for
+        reproducible CIs (the producers ``gen_ac_mem.py`` and ``gen_olfaction.py``
+        pass their ``--seed``). ``observed_diff`` is unaffected either way -- it is
+        computed from the un-resampled data.
+
+    Returns
+    -------
+    observed_diff : float
+        ``nanmean(post values) - nanmean(pre values)`` from the original
+        (un-resampled) data, in the metric's units.
+    ci : tuple of float
+        ``(low, high)`` = 2.5th / 97.5th percentiles of the bootstrap difference
+        distribution (95% CI).
+
+    Notes
+    -----
+    Hierarchical bootstrap: each iteration resamples ``(animal, day)`` pairs with
+    replacement *within* the pre and post groups separately, then resamples bouts
+    with replacement within each chosen pair. The resampling unit is therefore the
+    session, with an inner bout-level resample.
+    """
+    rng = np.random if seed is None else np.random.default_rng(seed)
+
+    # Build lookup: (animal, day) -> array of per-bout values.
+    sample_data, animal_day_pairs = {}, []
+    for _, row in raw_with_baseline_df.iterrows():
+        pair = (row['Animal'], row['Day'])
+        if pair not in sample_data:
+            sample_data[pair] = []
+            animal_day_pairs.append(pair)
+        sample_data[pair].append(row['Value'])
+    for pair in sample_data:
+        sample_data[pair] = np.array(sample_data[pair])
+
+    baseline_pairs = [(a, d) for a, d in animal_day_pairs if d == 0]
+    comparison_pairs = [(a, d) for a, d in animal_day_pairs if d != 0]
+
+    # Observed difference from the original data (pooled mean of bouts per group).
+    baseline_values = np.concatenate([sample_data[p] for p in baseline_pairs])
+    comparison_values = np.concatenate([sample_data[p] for p in comparison_pairs])
+    observed_diff = np.nanmean(comparison_values) - np.nanmean(baseline_values)
+
+    # Hierarchical bootstrap: resample (animal, day) pairs, then bouts within each.
+    n_baseline, n_comparison = len(baseline_pairs), len(comparison_pairs)
+    baseline_pairs_array = np.array(baseline_pairs, dtype=object)
+    comparison_pairs_array = np.array(comparison_pairs, dtype=object)
+    boot_diffs = []
+    for _ in tqdm(range(n_iterations), desc="Bootstrapping differences"):
+        resampled_baseline = [tuple(p) for p in
+                              baseline_pairs_array[rng.choice(n_baseline, size=n_baseline, replace=True)]]
+        resampled_comparison = [tuple(p) for p in
+                                comparison_pairs_array[rng.choice(n_comparison, size=n_comparison, replace=True)]]
+        boot_baseline_values, boot_comparison_values = [], []
+        for pair in resampled_baseline:
+            bouts = sample_data[pair]
+            boot_baseline_values.extend(rng.choice(bouts, size=min(len(bouts), n_rewards), replace=True))
+        for pair in resampled_comparison:
+            bouts = sample_data[pair]
+            boot_comparison_values.extend(rng.choice(bouts, size=min(len(bouts), n_rewards), replace=True))
+        boot_diffs.append(np.nanmean(boot_comparison_values) - np.nanmean(boot_baseline_values))
+
+    low = np.nanpercentile(boot_diffs, 2.5)
+    high = np.nanpercentile(boot_diffs, 97.5)
+    return observed_diff, (low, high)
+
+
 def relative_performance(raw_with_baseline_df, n_iterations=1000, n_rewards=10, seed=None):
     """
     Baseline-relative metric ratio with a two-level (session, bout) bootstrap CI.
@@ -537,9 +631,9 @@ def relative_performance(raw_with_baseline_df, n_iterations=1000, n_rewards=10, 
     Computes how a comparison condition's metric compares to a per-cohort baseline,
     as ``mean(comparison values) / mean(baseline values)`` over the pooled first-N
     per-bout values, with a hierarchical bootstrap confidence interval. Used for the
-    memory-vs-gap ratios (``gen_ac_mem.py``: baseline = Day-0 session, comparison =
-    post-gap session) and the pre-/post-swap ratio (``gen_olfaction.py``: baseline =
-    pre-swap session, comparison = post-swap session).
+    Day-1-relative memory ratios (``gen_ac_mem.py``, fig:ac_mem_supp E: baseline =
+    first 10 traverses of the Day-1 session, comparison = first 10 of a post-gap
+    session). The across-gap panels use :func:`post_pre_difference` instead.
 
     Baseline rows are those with ``Day == 0``; every other ``Day`` value is treated
     as a comparison row, so the caller encodes the contrast through the ``Day``

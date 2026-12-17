@@ -11,17 +11,80 @@ from manhattan_maze.plot_constants import (BOX_SCATTER_BOX_DX, BOX_SCATTER_BOX_W
                                             MS_AREA_SMALL, MS_PT_SMALL, PARAM_ANNOTATION_Y,
                                             TICK_SIZE, Z_ANNOTATION, Z_MARKER, Z_REFERENCE)
 from manhattan_maze.plot_constants import genotype_colors, POOLED_SOURCE_STYLES
+from manhattan_maze.plot_style import plot_chance_line
 from manhattan_maze.plot_utils import add_signficance_bracket, add_symbol_for_p_value, format_value_str, format_xs_ys, gap_to_str, plot_array_data, plot_box, plot_jittered_scatter
 
-__all__ = ['plot_aggregated_choice_ratios', 'plot_offpath_choice_ratios', 'plot_grouped_memory', 'plot_group_scatter_box_comparison', 'plot_pairwise_results_across_bars', 'get_param_ci', 'annotate_param_estimate', 'plot_param_estimate_with_ci', 'plot_ci_shade', 'plot_ci_ratios']
+__all__ = ['plot_bottleneck_chance_line', 'plot_aggregated_choice_ratios','plot_offpath_choice_ratios', 'plot_grouped_memory', 'plot_group_scatter_box_comparison', 'plot_pairwise_results_across_bars', 'get_param_ci', 'annotate_param_estimate', 'plot_param_estimate_with_ci', 'plot_ci_shade', 'plot_ci_ratios',
+           'plot_forward_bias_curve', 'format_forward_bias_axes']
 
+
+
+BOTTLENECK_DIRECTIONS = ("outbound", "homebound", "interleaved")
+
+
+def plot_bottleneck_chance_line(ax, mask, direction, annotate=True, linewidth=LW_HAIRLINE,
+                                fontsize=TICK_SIZE, label="Random"):
+    """
+    Dashed walker-null line for a Mask-D bottleneck-choice panel (mice or models).
+
+    Every bottleneck-choice curve is the per-journey ratio of gateway exits into the
+    bottleneck, so its chance level is ``random_walk.mask_d_bottleneck_null`` (0.30 outbound,
+    0.32 homebound), never ``1/deg(gateway) = 0.2``: a journey's last gateway exit is forced
+    into the bottleneck, and short journeys weigh as much as long ones.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+    mask : manhattan_maze.mask.Mask
+        Mask-D object (``figure_data["masks"]["D"]``).
+    direction : {"outbound", "homebound", "interleaved"}
+        Journey direction of the plotted series. ``"interleaved"`` is a per-reward series that
+        alternates outbound/homebound journeys (e.g. ``"<gt> Mask D goal transition array"``):
+        its null alternates between the two values, so the line is drawn at their mean (within
+        0.012 of either) and the annotation reports both.
+    annotate : bool, default True
+        Print the null value(s), 2 d.p., just above the line's right end.
+    linewidth, fontsize : float
+        Line width and annotation size (defense slides pass their own).
+    label : str or None, default "Random"
+        Legend label of the line.
+
+    Returns
+    -------
+    float
+        The y value drawn.
+    """
+    from manhattan_maze.random_walk import mask_d_bottleneck_null
+
+    if direction not in BOTTLENECK_DIRECTIONS:
+        raise ValueError(f"direction must be one of {BOTTLENECK_DIRECTIONS}, got {direction!r}")
+    if direction == "interleaved":
+        nulls = [mask_d_bottleneck_null(mask, outbound) for outbound in (True, False)]
+        level, text = float(np.mean(nulls)), "/".join(f"{v:.2f}" for v in nulls)
+    else:
+        level = mask_d_bottleneck_null(mask, direction == "outbound")
+        text = f"{level:.2f}"
+    plot_chance_line(ax, level, linewidth=linewidth, label=label)
+    if annotate:
+        ax.text(1.0, level, text, transform=ax.get_yaxis_transform(),
+                ha="right", va="bottom", fontsize=fontsize, zorder=Z_ANNOTATION)
+    return level
 
 
 def plot_aggregated_choice_ratios(ax, transition_to_node_dict, node_set, bottleneck_color, control_colors=None,
-                              random_value=0.2, xlabel=None, ylabel=None, start_idx=0, **kwargs):
+                              mask=None, xlabel=None, ylabel=None, start_idx=0,
+                              annotate_random=True, null_linewidth=LW_HAIRLINE,
+                              null_fontsize=TICK_SIZE, **kwargs):
     """
     start_idx: the data array do not specify outbound vs. homebound. so we only plot every other column starting from start_idx (0 for outbound, 1 for homebound)
+    mask: the Mask-D object; required. The dashed null is the walker's per-journey ratio for the
+        direction given by ``start_idx`` (:func:`plot_bottleneck_chance_line`), 0.30 outbound /
+        0.32 homebound -- not ``1/deg``.
+    annotate_random: if True, print the null's value (2 d.p.) just above the line's right end.
+    null_linewidth, null_fontsize: style of the null line and its annotation.
     """
+    if mask is None:
+        raise ValueError("mask (Mask D) is required to draw the bottleneck walker null")
 
     start_node, goal_node, control_nodes = node_set
     assert len(control_colors) == len(control_nodes), f"Number of control colors {len(control_colors)} must match number of control nodes {len(control_nodes)}"
@@ -61,8 +124,9 @@ def plot_aggregated_choice_ratios(ax, transition_to_node_dict, node_set, bottlen
                                 ylim=1.05, **kwargs)
         else:
             continue
-    ax.axhline(random_value, linewidth=LW_HAIRLINE, color="black", linestyle="--",
-               zorder=Z_REFERENCE, label="Random")
+    plot_bottleneck_chance_line(ax, mask, "outbound" if start_idx == 0 else "homebound",
+                                annotate=annotate_random, linewidth=null_linewidth,
+                                fontsize=null_fontsize)
 
 
 def plot_offpath_choice_ratios(ax, transition_dict, colors, smooth_func=None, smooth_window=5,
@@ -160,7 +224,8 @@ def plot_group_scatter_box_comparison(ax, data_dict, kruskal_results, upper_y=No
                                       colordict=None, markersize=MS_AREA_SMALL, ylabel="N(reward) 1st hour", plot_ns=False, plot_scatter=True,
                                       markerdict=None, open_markers=None,
                                       point_sources=None, plot_pairwise=True,
-                                      box_linewidth=LW_HAIRLINE, scatter_linewidth=None):
+                                      box_linewidth=LW_HAIRLINE, scatter_linewidth=None,
+                                      bracket_base=0.78):
     """
 
     ``scatter_only`` is an optional collection of category labels drawn as scatter
@@ -194,6 +259,9 @@ def plot_group_scatter_box_comparison(ax, data_dict, kruskal_results, upper_y=No
     absent from ``point_sources`` are drawn as a single scatter as before.
 
     ``scatter_linewidth`` is the marker-edge counterpart of ``box_linewidth``
+
+    ``bracket_base`` is the axes fraction of the lowest significance bracket (passed to
+    :func:`plot_pairwise_results_across_bars`); keep it above the data at ``upper_y``.
     """
     # House geometry for the box+scatter pair (see plot_constants).
     box_width, jitter = BOX_SCATTER_BOX_WIDTH, BOX_SCATTER_JITTER
@@ -240,13 +308,16 @@ def plot_group_scatter_box_comparison(ax, data_dict, kruskal_results, upper_y=No
         if gt not in scatter_only:
             plot_box(ax, k + box_dx, counts, color=colordict[gt], box_width=box_width,
                      linewidth=box_linewidth)
+    # centre the view on the category slots: ax.boxplot (manage_ticks) pads +/-0.5 around the
+    # box position itself, which sits box_dx left of the slot, so the groups drift right
+    ax.set_xlim(-0.5, len(categories) - 0.5)
     max_rewards = max([max(counts) for counts in data_dict.values()])
     if upper_y is None:
         upper_y = max_rewards / 0.7
     # add significance bracket
     ax.set_ylim(0, upper_y)
     plot_pairwise_results_across_bars(ax, kruskal_results, categories, upper_y, plot_ns=plot_ns,
-                                      plot_pairwise=plot_pairwise)
+                                      plot_pairwise=plot_pairwise, bracket_base=bracket_base)
 
     ax.set_xticks(range(len(categories)))
     ax.set_xticklabels(list(categories),
@@ -254,7 +325,8 @@ def plot_group_scatter_box_comparison(ax, data_dict, kruskal_results, upper_y=No
     ax.set_ylabel(ylabel, fontsize=FONT_SIZE)
 
 
-def plot_pairwise_results_across_bars(ax, kruskal_results, categories, upper_y=None, plot_ns=False, plot_pairwise=True):
+def plot_pairwise_results_across_bars(ax, kruskal_results, categories, upper_y=None, plot_ns=False, plot_pairwise=True,
+                                      bracket_base=0.78):
     """
     Stack pairwise significance brackets in the top band of the axes.
 
@@ -271,9 +343,12 @@ def plot_pairwise_results_across_bars(ax, kruskal_results, categories, upper_y=N
     upper_y : float or None
         Unused for placement (kept for backward compatibility); heights are now
         axes-relative via ``bracket_base``/``bracket_step``.
+    bracket_base : float
+        Axes fraction of the lowest bracket (default 0.78). Raise it together with a
+        tighter ``upper_y`` when the data reach a hard ceiling (e.g. 100 %) and the
+        default would waste the band above it (fig:ac_full_group C).
     """
     bracket_step = 0.07
-    bracket_base = 0.78
     kruskal_stat, kruskal_p, pairwise_results = kruskal_results
     # The omnibus-only symbol rides the same "blended" transform as the brackets below, so
     # its height stays a live axes fraction.  ``loc_type="axis"`` instead bakes 0.9 into the
@@ -291,7 +366,7 @@ def plot_pairwise_results_across_bars(ax, kruskal_results, categories, upper_y=N
         # Caller wants the omnibus only.  Use this where the post-hoc is not interpretable
         # even though the gate opened -- e.g. at n=5 the two-sided Wilcoxon signed-rank
         # p cannot fall below 2/2**5 = 0.0625, so every pair is "ns" by construction and
-        # annotating them misreports the design as a null result (see plot_d_motif.py).
+        # annotating them misreports the design as a null result (see plot_d_full.py, panel H).
         add_symbol_for_p_value(ax, kruskal_p, (x_mid, 0.9), loc_type="blended", plot_ns=plot_ns)
         return
     if not plot_ns:
@@ -482,3 +557,59 @@ def plot_ci_ratios(ax, ratio_df, param_latex=None, color="black", reference=1.0,
     ax.invert_yaxis()  # first row at the top, forest-plot convention
     ax.set_xlabel(xlabel)
     ax.set_xlim(0, 1.2)
+
+
+FORWARD_BIAS_NULL = 0.5  # memoryless (beta=0.5) walker: no preference for the forward exit
+
+
+def plot_forward_bias_curve(ax, x, beta, se, color, label=None, alpha=0.25):
+    """
+    Draw one cohort's first-journey forward bias: mean beta_hat line + mean +/- SE band.
+
+    Inputs are one cell of a ``utils.first_journey_forward_bias_curve`` output (the
+    ``"... first journey forward bias"`` figure_data keys). Grid points with NaN beta (the
+    unpopulated edges, see docs/data_contracts.md) are dropped before drawing.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+    x, beta, se : array-like
+        Grid position (fraction of the 1st journey), cohort-mean beta_hat, SE across animals.
+    color : color
+    label : str, optional
+        Legend label for the line (None keeps it out of the legend).
+    alpha : float, optional
+        Opacity of the SE band.
+
+    Returns
+    -------
+    matplotlib.lines.Line2D
+    """
+    x, beta, se = (np.asarray(a, dtype=float) for a in (x, beta, se))
+    ok = ~np.isnan(beta)
+    line, = ax.plot(x[ok], beta[ok], color=color, lw=LW_DATA, label=label)
+    ax.fill_between(x[ok], (beta - se)[ok], (beta + se)[ok], color=color, alpha=alpha, lw=0)
+    return line
+
+
+def format_forward_bias_axes(ax, ylim=(0, 0.8), xlim=(0.1, 0.9), chance_label="Random",
+                             xlabel="Fraction of the 1st journey", ylabel=r"Forward bias $\hat{\beta}$"):
+    """
+    Format an axes holding forward-bias curves: 0.5 null line, limits and axis labels.
+
+    Call once per axes (curves via :func:`plot_forward_bias_curve`). Pass ``xlabel=None`` /
+    ``ylabel=None`` to leave a label off, e.g. on inner panels of a shared row.
+
+    Returns
+    -------
+    matplotlib.lines.Line2D
+        The chance line.
+    """
+    chance = plot_chance_line(ax, FORWARD_BIAS_NULL, label=chance_label)
+    ax.set_xlim(xlim)
+    ax.set_ylim(ylim)
+    if xlabel is not None:
+        ax.set_xlabel(xlabel)
+    if ylabel is not None:
+        ax.set_ylabel(ylabel)
+    return chance

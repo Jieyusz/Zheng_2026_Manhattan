@@ -101,20 +101,18 @@ plot_utils.plot_array_data(ax_sorties, sortie_array, stats_type="mean", scatter_
 
 # Panel I: empirical forward bias beta_hat over the merged first journey (Mask A)
 ax_beta = FIG.add_subplot(gs20[2])
-bx, bmean, bse = figure_data_dict["Wildtype A first journey forward bias"]
-ok = ~np.isnan(bmean)
-maskA_color = plot_utils.mask_colors["A"]
-ax_beta.axhline(0.5, ls="--", color="black", lw=config.LW_HAIRLINE, zorder=config.Z_REFERENCE, label="random")
-ax_beta.plot(bx[ok], bmean[ok], color=maskA_color, lw=config.LW_DATA)
-ax_beta.fill_between(bx[ok], (bmean - bse)[ok], (bmean + bse)[ok], color=maskA_color, alpha=0.25, lw=0)
-ax_beta.set_xlim(0.1, 0.9)
-ax_beta.set_ylim(0, 0.8)
-ax_beta.set_xlabel("Fraction of the 1st journey")
-ax_beta.set_ylabel(r"Forward bias $\hat{\beta}$")
+plot_utils.format_forward_bias_axes(ax_beta)
+plot_utils.plot_forward_bias_curve(ax_beta, *figure_data_dict["Wildtype A first journey forward bias"],
+                                   color=plot_utils.mask_colors["A"])
 ax_beta.legend(loc="upper left", fontsize=plot_utils.TICK_SIZE)
 
-plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.49, 0.99), (0.76, 0.99),
+plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.47, 0.92), (0.76, 0.92),
                                    (0.01, 0.65), (0.34, 0.65), (0.68, 0.65),
                                    (0.01, 0.32), (0.34, 0.32), (0.68, 0.32)])
 
+# Show every mean and error bar in full: only the top moves, the bottom stays at 0.
+plot_utils.raise_ylim_to_data([ax_sorties])
+# First/last-traverse markers sit on the x edges: pad x so they are not cut.
+for ax in (ax_int, ax_group_sp, ax_sorties):
+    plot_utils.pad_to_markers(ax, "x")
 config.save_figure(FIG, "oa_supp.pdf", save_path)

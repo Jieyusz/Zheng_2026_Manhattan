@@ -75,5 +75,8 @@ plot_utils.plot_chance_line(ax_error, config.TURN_ERROR_CHANCE)
 
 plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.39, 0.99), (0.01, 0.73), (0.51, 0.73),
                                    (0.01, 0.35), (0.51, 0.35)])
+# Show every mean and error bar in full: only the top moves, the bottom stays at 0.
+for ax in (ax_int, ax_sortie):
+    plot_utils.raise_ylim_to_data([ax])
 config.save_figure(FIG, "acortical_ef_supp.pdf", save_path)
 

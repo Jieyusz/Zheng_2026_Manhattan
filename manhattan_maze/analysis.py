@@ -8,11 +8,7 @@ from collections import Counter
 from manhattan_maze.utils import df_condense_consecutive_repeats, extract_array
 from manhattan_maze.random_walk import reversal_decisions, forward_bias_mle
 
-__all__ = ['create_t1_df', 'select_t1_sessions', 'create_mask_learn_seq_df', 'get_animal_df', 'check_overlap_percentage', 'get_top_patterns', 'get_turn_at_loc', 'get_first_at_loc', 'get_hole_correctness', 'count_error', 'calculate_seq_error', 'calculate_seq_error_rate', 'get_first_learning_session', 'get_animal_repeated_mask_df', 'get_animal_repeated_mask_sessions', 'get_session_df_by_gap_size', 'get_traverse_data_df', 'get_session_list_from_df', 'data_list_to_curve_fit_df', 'get_two_day_data_df', 'extract_x_y_from_data_df', 'get_wildtype_d_sessions', 'get_wildtype_mask_a_nicknames', 'get_d_transition_matrices', 'select_d_transition_dict', 'count_rewards_over_day', 'get_mask_learning_count_df', 'get_animal_learning_masks_df', 'select_biclique_offpath_transitions', 'renormalize_choice_among_arms', 'journey_distance_seq', 'localize_distance_seq', 'observed_n_pos', 'position_error_matrix', 'cohort_position_error_rate', 'hole_error_rate_by_direction', 'sorties_per_journey_by_direction', 'first_journey_corridor_seq', 'first_journey_forward_bias_curve', 'first_traverse_forward_bias', 'pin_example_rows', 'HIGH_REWARD_NUMBER']
-
-# A mask counts as "learned" when one session reached 20 rewards.  19.9 rather than 20 so a
-# session that landed exactly on 20 is included despite float comparison.
-HIGH_REWARD_NUMBER = 19.9
+__all__ = ['create_t1_df', 'select_t1_sessions', 'create_mask_learn_seq_df', 'get_animal_df', 'check_overlap_percentage', 'get_top_patterns', 'get_turn_at_loc', 'get_first_at_loc', 'get_hole_correctness', 'count_error', 'calculate_seq_error', 'calculate_seq_error_rate', 'get_first_learning_session', 'get_animal_repeated_mask_df', 'get_animal_repeated_mask_sessions', 'get_session_df_by_gap_size', 'get_traverse_data_df', 'get_session_list_from_df', 'data_list_to_curve_fit_df', 'get_two_day_data_df', 'extract_x_y_from_data_df', 'get_wildtype_d_sessions', 'get_wildtype_mask_a_nicknames', 'get_d_transition_matrices', 'select_d_transition_dict', 'count_rewards_over_day', 'get_mask_traverse_count_df', 'get_animal_learning_masks_df', 'select_biclique_offpath_transitions', 'renormalize_choice_among_arms', 'journey_distance_seq', 'localize_distance_seq', 'observed_n_pos', 'position_error_matrix', 'cohort_position_error_rate', 'hole_error_rate_by_direction', 'sorties_per_journey_by_direction', 'first_journey_corridor_seq', 'first_journey_forward_bias_curve', 'first_traverse_forward_bias', 'pin_example_rows']
 
 
 def create_t1_df(mdf):
@@ -1039,102 +1035,118 @@ def count_rewards_over_day(data, sub_mdf, animal_name, mask_name, start_time=0, 
 
 
 
-def get_mask_learning_count_df(data, sub_mdf):
+def get_mask_traverse_count_df(outcome_df, mask_names=("O", "E", "F", "A", "B", "C", "D")):
     """
-    Count animals that attempted and learned each mask.
+    Count animals that attempted and traversed each mask (the acortical cohort table).
+
+    The learning label is traverse-based with a 0 cutoff: an (animal, mask) pair is
+    "traversed" if any session on that mask had >= 1 H-O/O-H traverse. LED reward counts are
+    not used (they are inflated by teleport rewards and deflated by Mask-O alternation).
 
     Parameters
     ----------
-    data : dict-like
-        Data object indexed by nickname and session index.
-    sub_mdf : pd.DataFrame
-        Master metadata dataframe subset with an ``Animal`` column.
+    outcome_df : pd.DataFrame
+        One row per (Animal, Mask) pair, in recording order (the
+        ``"Acortical full group mask outcome"`` table written by ``gen_ac_full_group.py``).
+        Columns used: ``Animal`` (str), ``Mask`` (str), ``N_sessions`` (int),
+        ``Traversed`` (0/1), ``Long_term`` (0/1, > 1 traversed session on the mask).
+        Optional: ``Experienced`` (0/1, >= 1 session on the mask after prior experience, see
+        :func:`prior_experience_flags`) and ``Traversed_after_experience`` (0/1, >= 1 such
+        session with a traverse); when both are present the experience columns are added.
+    mask_names : sequence of str
+        Masks to report, in presentation order (one output row each).
 
     Returns
     -------
     pd.DataFrame
-        Columns: ``Mask``, ``Total_sessions``, ``Animal_list``,
-        ``Num_animals``, ``Rewarded_animal_list``, ``Num_rewarded_animals``,
-        ``Long_term_animal_list``, ``Num_long_term_animals``,
-        ``Highly_rewarded_animal_list``, ``Num_highly_rewarded_animals``.
+        Columns: ``Mask``, ``Total_sessions``, ``Animal_list``, ``Num_animals``,
+        ``Traversed_animal_list``, ``Num_traversed_animals``, ``Long_term_animal_list``,
+        ``Num_long_term_animals`` and, with the optional inputs, ``Experienced_animal_list``,
+        ``Num_experienced_animals``, ``Experienced_traversed_animal_list``,
+        ``Num_experienced_traversed_animals`` (for Mask D: the generalization cohort and its
+        traversed subset). Lists are ", "-joined animal ids in first-appearance order
+        ("" when empty).
     """
-    high_reward_number = HIGH_REWARD_NUMBER
-    mask_names = ["O", "E", "F", "A", "B", "C", "D"]   # presentation order
-    animals = sub_mdf["Animal"].unique().tolist()
-    session_df = pd.concat([get_animal_df(sub_mdf, animal) for animal in animals],
-                                     ignore_index=True)
-    # filter out the masks that are not in the mask_names list to speed up
-    session_df = session_df[session_df.Mask.isin(mask_names)]
-    rwd_counts = []
-    for _, row in session_df.iterrows():
-        nn, sidx = row["Nickname"], row["Session_idx"]
-        session = data[nn][sidx]
-        rwd_counts.append(session._n_rewards)
-    session_df["Reward_count"] = rwd_counts
-
-    count_list = []
+    groups = [("Traversed", "traversed"), ("Long_term", "long_term")]
+    if {"Experienced", "Traversed_after_experience"} <= set(outcome_df.columns):
+        groups += [("Experienced", "experienced"), ("Traversed_after_experience", "experienced_traversed")]
+    rows = []
     for mask in mask_names:
-        mask_sessions = session_df[session_df['Mask'] == mask]
-        mask_animals = mask_sessions['Animal'].unique()
-        animal_str = ", ".join(mask_animals)
-        # number of rewarded naimals  at least one pair of traverses
-        rewarded_animals = mask_sessions[mask_sessions['Reward_count'] > 2]['Animal']
-        rewarded_str = ", ".join(rewarded_animals.unique())
-        # count the ones with more than 1 session
+        sub = outcome_df[outcome_df.Mask == mask]
+        row = {"Mask": mask, "Total_sessions": int(sub.N_sessions.sum()),
+               "Animal_list": ", ".join(sub.Animal), "Num_animals": len(sub)}
+        for flag, name in groups:
+            animals = sub[sub[flag].astype(bool)].Animal.tolist()
+            row[f"{name.capitalize()}_animal_list"] = ", ".join(animals)
+            row[f"Num_{name}_animals"] = len(animals)
+        rows.append(row)
+    return pd.DataFrame(rows)
 
-        # count the ones with more than 10 rewards in at least one session
-        highly_rewarded_animals = mask_sessions[mask_sessions['Reward_count'] >= high_reward_number]['Animal']
-        highly_rewarded_str = ", ".join(highly_rewarded_animals.unique())
-        animal_session_counts = highly_rewarded_animals.value_counts()
 
-        # of these animals that learned, count the ones with long-term memory test
-        long_term_animals = animal_session_counts[animal_session_counts > 1].index.tolist()
-        long_term_str = ", ".join(long_term_animals)
-        count_list.append((mask, len(mask_sessions), animal_str, len(mask_animals),
-                           rewarded_str, len(rewarded_animals.unique()),
-                           long_term_str, len(long_term_animals),
-                           highly_rewarded_str, len(highly_rewarded_animals.unique())))
+def prior_experience_flags(masks, n_traverses):
+    """
+    Per-segment prior-experience flags for one animal (the generalization-cohort criterion).
 
-    count_df = pd.DataFrame(count_list, columns=['Mask', 'Total_sessions', 'Animal_list',
-                                                 'Num_animals', 'Rewarded_animal_list', 'Num_rewarded_animals',
-                                                 'Long_term_animal_list', 'Num_long_term_animals',
-                                                 'Highly_rewarded_animal_list', 'Num_highly_rewarded_animals'])
-    return count_df
+    A segment has prior experience if the animal made >= 1 traverse in an EARLIER segment on any
+    layout other than Mask O -- a named mask or a variant layout (AO, DT, ...). A mirrored copy of
+    the segment's own mask (``"<mask>_flipped"``, e.g. ``D_flipped`` for ``D``) is the same maze
+    and does not count. Order is all that matters, so "earlier" includes earlier segments of the
+    same recording day.
+
+    Parameters
+    ----------
+    masks : sequence of str
+        Layout label of every segment, in recording order (all layouts, as from
+        :func:`get_animal_df`; not only the named masks).
+    n_traverses : sequence of int
+        Traverse count (H-O + O-H bouts) of each segment, aligned with ``masks``.
+
+    Returns
+    -------
+    list of bool
+        One flag per segment.
+    """
+    flags, traversed_layouts = [], []
+    for mask, n in zip(masks, n_traverses, strict=True):
+        flags.append(any(layout != f"{mask}_flipped" for layout in traversed_layouts))
+        if mask != "O" and n > 0:
+            traversed_layouts.append(mask)  # after the check: strictly earlier segments only
+    return flags
 
 
 def get_animal_learning_masks_df(count_df):
     """
-    Summarise learned, failed, and unseen masks per animal.
+    Summarise traversed (learned), failed, and unseen masks per animal.
 
     Parameters
     ----------
     count_df : pd.DataFrame
-        Output of :func:`get_mask_learning_count_df`.
+        Output of :func:`get_mask_traverse_count_df`.
 
     Returns
     -------
     pd.DataFrame
-        Columns: ``Animal``, ``Learned_masks`` (comma-separated str),
-        ``Failed_masks`` (attempted but not learned), ``Unseen_masks``
+        Columns: ``Animal``, ``Learned_masks`` (comma-separated str; traversed),
+        ``Failed_masks`` (attempted but never traversed), ``Unseen_masks``
         (never attempted).
     """
+    def members(list_str):
+        return set(list_str.split(", ")) if isinstance(list_str, str) and list_str else set()
+
+    seen = {r.Mask: members(r.Animal_list) for r in count_df.itertuples()}
+    learned = {r.Mask: members(r.Traversed_animal_list) for r in count_df.itertuples()}
+    animals = count_df["Animal_list"].str.split(", ").explode().dropna()
+    animals = [a for a in animals.unique() if a]
     animal_mask_summary = []
-    animals = count_df["Animal_list"].str.split(", ").explode().unique()
     for animal in animals:
-        # get learned masks for this animal:
-        learned_masks = count_df[count_df["Highly_rewarded_animal_list"].str.contains(animal)]['Mask'].tolist()
-        unlearned_masks = count_df[~count_df["Highly_rewarded_animal_list"].str.contains(animal)]['Mask'].tolist()
-        # also check if these masks were ever attempted:
-        all_mask_seen = count_df[count_df["Animal_list"].str.contains(animal)]['Mask'].tolist()
-        failed_masks = [mask for mask in unlearned_masks if mask in all_mask_seen]
-        unseen_masks = [mask for mask in unlearned_masks if mask not in all_mask_seen]
+        learned_masks = [m for m in count_df.Mask if animal in learned[m]]
+        failed_masks = [m for m in count_df.Mask if animal in seen[m] and animal not in learned[m]]
+        unseen_masks = [m for m in count_df.Mask if animal not in seen[m]]
         animal_mask_summary.append((animal, ", ".join(learned_masks),
                                     ", ".join(failed_masks), ", ".join(unseen_masks)))
 
-    animal_mask_df = pd.DataFrame(animal_mask_summary,
-                                  columns=['Animal', 'Learned_masks', 'Failed_masks', 'Unseen_masks'])
-
-    return animal_mask_df
+    return pd.DataFrame(animal_mask_summary,
+                        columns=['Animal', 'Learned_masks', 'Failed_masks', 'Unseen_masks'])
 
 def journey_distance_seq(journey, unit="corridor"):
     """

@@ -135,6 +135,8 @@ class Session:
                       for bout_idx, bout in enumerate(bouts_list) if len(bout)>1] # segmented bouts, must be provided as a list of bout-format content
         self.reward_interval_seconds = self.extract_rwd_intervals_array(trajectory.rwd_df, end_frame_window=None) # units: seconds
         self._n_rewards = len(self.reward_interval_seconds) # number of rewards based on LED data.
+        # count from trajectory, can be different from LED due to teleport or alternation
+        self._n_traverse = sum(str(bout.bout_type) in ("H-O", "O-H") for bout in self.bouts)
 
     def __getitem__(self, idx):
         """Return the ``idx``-th :class:`Bout` (0-based)."""
@@ -216,7 +218,10 @@ class Session:
         Session
             Sub-session covering the requested traverse range (the traverse bout
             at ``start_traverse_idx`` is excluded; the one at ``end_traverse_idx``
-            is included). Returns the whole session if there are too few traverses.
+            is included). Returns the whole session if there are too few traverses,
+            i.e. if a requested ``traverse_idx`` does not exist. ``(None, 0)`` is the
+            first journey (leading sorties + first traverse); a session with no
+            traverse never ends its first journey, so it returns the whole session.
 
         Notes
         -----
@@ -234,7 +239,9 @@ class Session:
         # find the maximum value of the two indices
         max_traverse = max(start_traverse_idx if start_traverse_idx is not None else float("-inf"),
              end_traverse_idx if end_traverse_idx is not None else float("-inf"))
-        if len(traverse_indices) < max_traverse:
+        # traverse_idx k exists only if there are > k traverses (0-based). The former `<` let
+        # len == k through and raised IndexError, e.g. (None, 0) on a traverse-free session.
+        if len(traverse_indices) <= max_traverse:
             print(f"Not enough traverses to slice by traverse; returning the whole session.")
             return self
 
@@ -1412,8 +1419,9 @@ class Bout:
             return False
         if self.is_outbound():
             return xy_seq[-1] == self.mask.out_pos
-        else: # homebound
+        if self.is_homebound():
             return xy_seq[-1] == self.mask.home_pos
+        return False  # starts off-port (handling / teleport): bout type "Unknown", not a traverse
 
     def is_sortie(self):
         """Return True if the bout is a sortie (does not traverse port-to-port).

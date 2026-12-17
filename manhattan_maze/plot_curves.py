@@ -16,7 +16,7 @@ from manhattan_maze.plot_utils import format_xs_ys, oh_marker_kwargs
 
 __all__ = ['plot_oh_scatter_line', 'plot_array_data', 'plot_direction_mean', 'plot_fitted_curve_and_confidence',
            'plot_level_error_array', 'plot_two_day_data', 'plot_curve_fit_comparison', 'plot_array_comparison',
-           'distance_scalar_mappable', 'add_distance_colorbar']
+           'distance_scalar_mappable', 'add_distance_colorbar', 'fit_band_upper_y', 'raise_ylim_to_data', 'pad_to_markers']
 
 def plot_oh_scatter_line(ax, ys, xs=None, scatter_colors=None, markersize=MS_AREA_LARGE, labels=None, line_color="tab:grey",
                          alpha=1, linewidth=LW_DATA, format_xy=True, scatter_zorder=Z_MARKER,
@@ -290,9 +290,130 @@ def plot_fitted_curve_and_confidence(ax, xs, ci_lower, y_fit, ci_upper, label=No
     return *line, ci_plot
 
 
+def _nice_top(peak, upper_y, headroom=1.02):
+    """``upper_y`` if ``peak`` fits under it, else ``peak * headroom`` rounded UP to 2 sig. figs."""
+    if not np.isfinite(peak) or peak <= upper_y:
+        return upper_y
+    target = peak * headroom
+    exponent = int(np.floor(np.log10(target))) - 1
+    step = 10.0 ** exponent
+    return float(round(np.ceil(np.round(target / step, 9)) * step, max(0, -exponent)))
+
+
+def fit_band_upper_y(bootstrap_curves, x_max, upper_y):
+    """Raise ``upper_y`` so every fitted curve and CI band stays in view up to ``x_max``.
+
+    Returns ``upper_y`` unchanged when nothing pokes above it; otherwise the peak (+2%
+    headroom) rounded up to 2 significant figures (745 -> 750, 0.86 -> 0.88). Only the
+    top moves: the y axis of these panels always starts at 0.
+    """
+    peak = -np.inf
+    for xs, ci_lower, y_fit, ci_upper in bootstrap_curves:
+        in_view = np.asarray(xs) <= x_max
+        peak = max(peak, np.nanmax(np.r_[np.asarray(y_fit)[in_view], np.asarray(ci_upper)[in_view]]))
+    return _nice_top(peak, upper_y)
+
+
+def raise_ylim_to_data(axes):
+    """Raise the shared y top of ``axes`` so every drawn mean, error bar and SE band fits.
+
+    Reads the extent from the artists already on each axes (data-coordinate lines, error-bar
+    segments/caps, fill bands, scatter), counting only points inside the current x window.
+    Reference lines drawn with ``axhline`` (chance levels) use a blended transform and are
+    ignored. The bottom limit is never touched; one common top is applied to all ``axes``
+    so a row that shares a y scale keeps sharing it.
+    """
+    from matplotlib.collections import LineCollection, PathCollection, PolyCollection
+    peak = -np.inf
+    for ax in axes:
+        lo, hi = sorted(ax.get_xlim())
+        pts = [ln.get_xydata() for ln in ax.lines if ln.get_visible() and ln.get_transform() == ax.transData]
+        for c in ax.collections:
+            if not c.get_visible():
+                continue
+            if isinstance(c, LineCollection) and c.get_transform() == ax.transData:
+                pts += [np.asarray(seg) for seg in c.get_segments()]
+            elif isinstance(c, PolyCollection) and c.get_transform() == ax.transData:
+                pts += [p.vertices for p in c.get_paths()]
+            elif isinstance(c, PathCollection) and c.get_offset_transform() == ax.transData:
+                pts.append(np.asarray(c.get_offsets()))
+        for xy in pts:
+            xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+            keep = np.isfinite(xy).all(axis=1) & (xy[:, 0] >= lo) & (xy[:, 0] <= hi)
+            if keep.any():
+                peak = max(peak, xy[keep, 1].max())
+    top = max(ax.get_ylim()[1] for ax in axes)
+    new_top = _nice_top(peak, top)
+    if new_top != top:
+        for ax in axes:
+            ax.set_ylim(top=new_top)
+    return new_top
+
+
+def pad_to_markers(ax, axis="x", sides=("low", "high"), pad_pt=0.5, max_iter=5):
+    """Widen one axis just enough that no marker inside the window is cut by the frame.
+
+    ``sides`` names the display edges that may move: "low" = left/bottom, "high" =
+    right/top (so on an inverted axis "high" is the first limit). Leave an edge out to pin
+    it, e.g. a y axis that must start at 0. Marker radius is measured in display space, so
+    each pass first re-solves the layout (``draw_without_rendering``); call it after the
+    panel is otherwise finished. Widening can bring new markers into view (a raster with
+    events just past the window) or re-flow tick labels, so the pass repeats until nothing
+    is cut, at most ``max_iter`` times.
+    """
+    for _ in range(max_iter):
+        ax.figure.draw_without_rendering()
+        if not _pad_to_markers_once(ax, axis, sides, pad_pt):
+            break
+
+
+def _pad_to_markers_once(ax, axis, sides, pad_pt):
+    """One pass of :func:`pad_to_markers`; returns True if a limit moved."""
+    from matplotlib.collections import PathCollection
+    pt = ax.figure.dpi / 72
+    bb = ax.get_window_extent()
+    j = 0 if axis == "x" else 1
+    lo_px, hi_px = (bb.x0, bb.x1) if j == 0 else (bb.y0, bb.y1)
+    o_lo, o_hi = (bb.y0, bb.y1) if j == 0 else (bb.x0, bb.x1)
+    marks = []
+    for ln in ax.lines:
+        m = ln.get_marker()
+        if (ln.get_visible() and ln.get_clip_on() and ln.get_transform() == ax.transData
+                and m not in (None, "None", "none", "", " ")):
+            marks.append((ln.get_xydata(), (ln.get_markersize() + ln.get_markeredgewidth()) / 2 * pt))
+    for c in ax.collections:
+        if isinstance(c, PathCollection) and c.get_visible() and c.get_offset_transform() == ax.transData:
+            sizes = np.asarray(c.get_sizes(), dtype=float)
+            marks.append((c.get_offsets(), np.sqrt(sizes.max() if sizes.size else 36.0) / 2 * pt))
+    over_lo = over_hi = 0.0
+    for xy, r in marks:
+        xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+        xy = xy[np.isfinite(xy).all(axis=1)]
+        if not len(xy):
+            continue
+        d = ax.transData.transform(xy)
+        c = d[:, j]
+        keep = ((d[:, 1 - j] >= o_lo) & (d[:, 1 - j] <= o_hi)      # visible on the other axis
+                & (c >= lo_px - 0.5) & (c <= hi_px + 0.5))          # centre inside this window
+        if keep.any():
+            over_lo = max(over_lo, float((lo_px - (c[keep] - r)).max()))
+            over_hi = max(over_hi, float(((c[keep] + r) - hi_px).max()))
+    get, set_ = (ax.get_xlim, ax.set_xlim) if j == 0 else (ax.get_ylim, ax.set_ylim)
+    a, b = get()                                   # a sits at the low display edge
+    dpp = (b - a) / (hi_px - lo_px)
+    moved = False
+    if "low" in sides and over_lo > 0:
+        a, moved = a - (over_lo + pad_pt * pt) * dpp, True
+    if "high" in sides and over_hi > 0:
+        b, moved = b + (over_hi + pad_pt * pt) * dpp, True
+    if moved:
+        set_(a, b)
+    return moved
+
+
 def plot_level_error_array(ax, hole_data_array_dict, plot_scatter=False, plot_shade=False, connect_scatters=True, xlabel="Traverse #",
                            ylabel="Error rate", ylim=0.8, cmap=plt.cm.cividis, smooth_window=0,
-                           chance_level=0.5, **kwargs):
+                           chance_level=0.5, n_colors=None, **kwargs):
     """One colour-coded summary line per path position vs traverse (close -> far).
 
     Each entry of ``hole_data_array_dict`` maps a position key ``k`` to an
@@ -303,6 +424,8 @@ def plot_level_error_array(ax, hole_data_array_dict, plot_scatter=False, plot_sh
 
     ``cmap(k / len(keys))`` sets each line's colour, so pass a discrete colormap
     matching the distance colorbar (e.g. ``plt.get_cmap("viridis", n_positions)``).
+    ``n_colors`` overrides that denominator, so a subset of positions (e.g. the far row
+    dropped) keeps the full colour mapping: ``cmap(k / n_colors)``.
     ``smooth_window`` applies a NaN-robust per-animal moving average before the
     mean. ``chance_level`` draws a dashed horizontal chance line (default 0.5);
     pass ``None`` to omit it. Note the corridor rows DO take 0.5 here: this helper plots
@@ -311,6 +434,7 @@ def plot_level_error_array(ax, hole_data_array_dict, plot_scatter=False, plot_sh
     the walker rate (0.44 on P10) -- see docs/rl_error_propagation.md section 6.
     """
     keys = list(hole_data_array_dict.keys())
+    n_colors = n_colors or len(keys)
     plot_objects = []
     for k in keys:
         arr = hole_data_array_dict[k]
@@ -321,7 +445,7 @@ def plot_level_error_array(ax, hole_data_array_dict, plot_scatter=False, plot_sh
         # axes[i].plot(np.nanmean(arr, axis=0), color=cmap(k/9))
         _, _, line, _= plot_array_data(ax, arr, xs=xs, stats_type="mean",
                                        plot_scatter=plot_scatter, plot_shade=plot_shade, connect_scatters=connect_scatters,
-                                       xlabel=xlabel, ylabel=ylabel, ylim=ylim, line_color=cmap(k / len(keys)), **kwargs)
+                                       xlabel=xlabel, ylabel=ylabel, ylim=ylim, line_color=cmap(k / n_colors), **kwargs)
         plot_objects.append(line)
     if chance_level is not None:
         ax.axhline(y=chance_level, color="black", linestyle="--", linewidth=LW_HAIRLINE,
@@ -383,6 +507,9 @@ def plot_curve_fit_comparison(ax, result_dict, colordict=genotype_colors,
                               xlim=40, upper_y=300, plot_scatter=True, linewidth=LW_DATA, **kwargs):
     """Plot fitted learning curves with bootstrap CI bands for each group.
 
+    ``upper_y`` is a minimum: it is raised (``fit_band_upper_y``) whenever a curve or CI
+    band would otherwise be clipped, so the full band is always visible.
+
     The confidence band follows the house outline, ``plot_constants.BAND_EDGE_LW``.
     """
     # check if color dict has the component
@@ -424,6 +551,8 @@ def plot_curve_fit_comparison(ax, result_dict, colordict=genotype_colors,
     legend_labels = list(result_dict.keys())
     ax.legend(none_removed_legend, legend_labels, fontsize=TICK_SIZE,
                   handler_map={tuple: HandlerTuple(ndivide=None)}, )
+    # Fitted curves + CI bands are always shown in full; upper_y is only a floor.
+    upper_y = fit_band_upper_y([fr[3] for fr in result_dict.values()], xs[-1] + 0.5, upper_y)
     format_xs_ys(ax, xs, ylim=upper_y, **kwargs)
 
 

@@ -1,0 +1,8 @@
+﻿
+data/rewards/
+data/verified_room_status/
+
+# PyCharm / JetBrains IDEs 
+.idea/ 
+*.iml
+__pycache__/

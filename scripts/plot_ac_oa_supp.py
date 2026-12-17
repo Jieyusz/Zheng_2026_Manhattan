@@ -96,19 +96,15 @@ plot_utils.plot_chance_line(ax_error, config.TURN_ERROR_CHANCE)  # cap 0.7 alrea
 
 # Panel I: latent learning before any reward.
 ax_beta = FIG.add_subplot(gs20[2])
-ax_beta.axhline(0.5, ls="--", color="black", lw=config.LW_HAIRLINE, zorder=config.Z_REFERENCE, label="random")
+plot_utils.format_forward_bias_axes(ax_beta)
 for genotype in ["Acortical", config.POOLED_CONTROL_KEY]:
-    bx, bmean, bse = figure_data_dict[f"{genotype} A first journey forward bias"]
-    ok = ~np.isnan(bmean)
-    color = plot_utils.genotype_colors[genotype]
-    ax_beta.plot(bx[ok], bmean[ok], color=color, lw=config.LW_DATA)
-    ax_beta.fill_between(bx[ok], (bmean - bse)[ok], (bmean + bse)[ok], color=color, alpha=0.25, lw=0)
-ax_beta.set_xlim(0.1, 0.9)
-ax_beta.set_ylim(0, 0.8)
-ax_beta.set_xlabel("Fraction of the 1st journey")
-ax_beta.set_ylabel(r"Forward bias $\hat{\beta}$")
+    plot_utils.plot_forward_bias_curve(ax_beta, *figure_data_dict[f"{genotype} A first journey forward bias"],
+                                       color=plot_utils.genotype_colors[genotype])
 ax_beta.legend(loc="upper left", fontsize=plot_utils.TICK_SIZE)
 plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.25, 0.99), (0.63, 0.99),
                                    (0.01, 0.65), (0.33, 0.65), (0.67, 0.65),
                                    (0.01, 0.33), (0.33, 0.33), (0.67, 0.33),])
+# Show every mean and error bar in full: only the top moves, the bottom stays at 0.
+for ax in (ax_o, ax_sortie, ax_sorties, ax_duration, ax_error):
+    plot_utils.raise_ylim_to_data([ax])
 config.save_figure(FIG, "ac_oa_supp.pdf", save_path)

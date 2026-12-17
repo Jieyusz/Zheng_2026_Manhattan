@@ -1,5 +1,5 @@
 """
-Generate the wildtype Mask-D figure data (fig:maskd, fig:maskd_supp, fig:d_motif, fig:north).
+Generate the wildtype Mask-D figure data (fig:maskd, fig:maskd_supp, fig:north).
 
 Computes Day-1 Mask-D learning/behavioral metrics, the bottleneck goal-choice sequence, traverse
 path-similarity, first-journey timing, and the single-north housing-condition summaries; also
@@ -9,6 +9,8 @@ Saved keys
 ----------
 "Wildtype D {unit}"                          : per-animal Mask-D metric arrays (duration / speed / corridor error rate / tile error rate).
 "Wildtype D average traverse similarity" / "Wildtype D similarity matrices" : adjusted-Jaccard path similarity.
+"Wildtype D traverse similarity walker null" : (3,) chance similarity (J_OO, J_HH, J_OH') of the
+                                             memoryless walker (random_walk.simulate_traverse_similarity).
 "Wildtype D first journey timing"            : (n, 2) in-maze seconds [start->first bottleneck, last bottleneck->first reward].
 "Wildtype Mask D goal transition array"      : bottleneck-choice series.
 "Single north Day 2 A traverse turn error rate" / "Single north pooled sortie count by direction" : single-north housing condition.
@@ -23,7 +25,7 @@ Run (m_maze env, from scripts/, repo on PYTHONPATH):
     python gen_wildtype_d_data.py --overwrite [--seed 0]
 """
 import manhattan_maze as mm
-from manhattan_maze import utils
+from manhattan_maze import random_walk, utils
 import argparse
 import numpy as np
 import config
@@ -155,6 +157,9 @@ def main():
 
 
     utils.save_modular_data("Wildtype D average traverse similarity", np.array(avg_sims), save_dir, overwrite=overwrite)
+    # chance level: memoryless walker's mean similarity (J_OO, J_HH, J_OH'), port-to-port traverses
+    walker_similarity = random_walk.simulate_traverse_similarity(wildtype_d_sessions[0].mask, seed=args.seed)
+    utils.save_modular_data("Wildtype D traverse similarity walker null", walker_similarity, save_dir, overwrite=overwrite)
     # === Mask D bottleneck choice: goal-transition preference by reward ===
     bottleneck_choice = utils.extract_array([s.get_slice_stats(unit="bottleneck choice") for s in wildtype_d_sessions], size=20)
     utils.save_modular_data(f"Wildtype Mask D goal transition array", bottleneck_choice, save_dir, overwrite=overwrite)

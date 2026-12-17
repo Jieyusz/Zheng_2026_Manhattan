@@ -72,27 +72,31 @@ def plot_individual_memory(ax, metric_dict, averaging_func, a_days, scatter_zord
 
 # of different day ranges
 def plot_relative_memory(axes, ratio_dict, raw_dict=None, day_gaps=None, format_title=True,
-                           colordict=None, ylabel="Relative metric", plot_scatter=True,
-                           source_styles=None, label_map=None):
-    """Plot per-genotype relative-memory ratios across day-gap ranges.
+                           colordict=None, ylabel="Post − pre", plot_scatter=True,
+                           source_styles=None, label_map=None, ylim=None, reference=0.0,
+                           value_col="SessionDiff"):
+    """Plot per-genotype memory estimates across day-gap ranges.
 
     For each day-gap range (one column of axes) and each genotype, draws the
-    observed ratio with its bootstrap confidence interval (errorbar + centre bar)
-    and overlays the per-session raw ratios as jittered scatter points.
+    observed estimate with its bootstrap confidence interval (errorbar + centre bar)
+    and overlays the per-session values as jittered scatter points. The default
+    readout is the post-minus-pre difference (reference 0); the Day-1 ratio panel
+    passes ``reference=1, value_col="SessionRatio"``.
 
     Parameters
     ----------
     axes : list of matplotlib.axes.Axes
         One axis per day-gap range; ``len(axes)`` must equal ``len(day_gaps)``.
     ratio_dict : dict[str, list of tuple]
-        Maps genotype label to a list of ``(gap, observed_ratio, low, high)``
-        tuples, one per day-gap range. ``observed_ratio`` is the Day-N/Day-1
-        metric ratio (dimensionless, [0, ~1.1]); ``low``/``high`` are the
+        Maps genotype label to a list of ``(gap, estimate, low, high)`` tuples, one
+        per day-gap range: a post-gap minus pre-gap mean (metric units;
+        ``bootstrap.post_pre_difference``) or a post-gap / Day-1 ratio
+        (``bootstrap.relative_performance``). ``low``/``high`` are the
         confidence-interval bounds.
     raw_dict : dict[str, list of tuple], optional
         Maps genotype label to a list of ``(gap, raw_df)`` tuples, one per
-        day-gap range. ``raw_df`` has a ``Day`` column (0-based; ``Day == 0``
-        rows are excluded) and a ``SessionRatio`` column (dimensionless).
+        day-gap range. ``raw_df`` has a ``Day`` column (``Day == 0`` rows are
+        excluded) and a ``value_col`` column of per-session values.
         Required unless ``plot_scatter`` is False.
     day_gaps : list of tuple of int, optional
         Inclusive-exclusive day-gap ranges ``(start, end)``; defaults to
@@ -123,6 +127,13 @@ def plot_relative_memory(axes, ratio_dict, raw_dict=None, day_gaps=None, format_
     label_map : dict[str, str], optional
         Maps a category to the string drawn on the x axis (e.g. a two-line wrap of a long
         group name). Affects ticks only.
+    ylim : tuple of float, optional
+        Shared y limits for every column. If None, the columns share the union of
+        their autoscaled limits.
+    reference : float, optional
+        Height of the dashed no-change line: 0 for a difference, 1 for a ratio.
+    value_col : str, optional
+        Column of ``raw_df`` holding the per-session values.
 
     Returns
     -------
@@ -132,8 +143,8 @@ def plot_relative_memory(axes, ratio_dict, raw_dict=None, day_gaps=None, format_
     Notes
     -----
     Only the leftmost axis keeps a visible y-axis; the remaining columns share
-    its scale with the y-axis hidden. A dashed reference line at ratio = 1
-    marks no change between days.
+    its scale with the y-axis hidden. A dashed line at ``reference`` marks no
+    change.
     """
     if day_gaps is None:
         day_gaps = [(1, 2), (2, 15), (15, 61)]
@@ -175,18 +186,18 @@ def plot_relative_memory(axes, ratio_dict, raw_dict=None, day_gaps=None, format_
 
     for label_index, cat in enumerate(categories):
         for sub_result in ratio_dict[cat]:
-            gap, observed_ratio, low, high = sub_result
+            gap, observed_diff, low, high = sub_result
             i = column_of(gap)
             drawn[i].append(cat)
             only = sole_source(cat, gap)
             color = source_styles[only]["color"] if only else colordict[cat]
-            yerr = np.array([[observed_ratio - low], [high - observed_ratio]])
+            yerr = np.array([[observed_diff - low], [high - observed_diff]])
             # Plot errorbar with smaller caps
-            axes[i].errorbar(label_index, observed_ratio, yerr=yerr, color=color, fmt="none", capsize=CAPSIZE, elinewidth=LW_HAIRLINE, zorder=5)
+            axes[i].errorbar(label_index, observed_diff, yerr=yerr, color=color, fmt="none", capsize=CAPSIZE, elinewidth=LW_HAIRLINE, zorder=5)
             # Add longer horizontal line through the center point
             center_linelength = 0.12
             axes[i].plot([label_index - center_linelength, label_index + center_linelength],
-                        [observed_ratio, observed_ratio], color=color, linewidth=LW_DATA, zorder=6)
+                        [observed_diff, observed_diff], color=color, linewidth=LW_DATA, zorder=6)
             # add raw data points
             if plot_scatter:
                 assert raw_dict is not None, "raw_dict is required unless plot_scatter is False"
@@ -196,19 +207,22 @@ def plot_relative_memory(axes, ratio_dict, raw_dict=None, day_gaps=None, format_
                 styled = set(source_styles or {}) & set(post_gap.get("Genotype", []))
                 if not styled:
                     plot_jittered_scatter(axes[i], label_index,
-                                          post_gap.SessionRatio.values, color)
+                                          post_gap[value_col].values, color)
                 else:
                     for src in dict.fromkeys(post_gap["Genotype"].tolist()):
                         style = source_styles.get(src, {"color": color})
                         rows = post_gap[post_gap["Genotype"] == src]
-                        plot_jittered_scatter(axes[i], label_index, rows.SessionRatio.values,
+                        plot_jittered_scatter(axes[i], label_index, rows[value_col].values,
                                               color=style.get("color", color),
                                               marker=style.get("marker", "o"),
                                               open_marker=style.get("open_marker", False))
 
+    if ylim is None:  # one shared scale: the union of the columns' autoscaled limits
+        limits = [ax.get_ylim() for ax in axes]
+        ylim = (min(lo for lo, _ in limits), max(hi for _, hi in limits))
     for i, ax in enumerate(axes):
-        ax.set_ylim([0, 1.1])
-        ax.axhline(1, color="black", linestyle="--", linewidth=LW_HAIRLINE, zorder=Z_REFERENCE)
+        ax.set_ylim(ylim)
+        ax.axhline(reference, color="black", linestyle="--", linewidth=LW_HAIRLINE, zorder=Z_REFERENCE)
         if format_title:
             add_panel_title(ax, gap_to_str(day_gaps[i]).replace(" gap", "\ngap"),
                             fontsize=TICK_SIZE)
@@ -231,7 +245,8 @@ def plot_relative_memory(axes, ratio_dict, raw_dict=None, day_gaps=None, format_
 def plot_bout_path(ax, path_df, mask, fig=None, noise=0.1, fig_size=(3, 3),
                    cmap=None, linewidth=LW_DATA, plot_colorbar=True, alpha=1.0,
                    plot_mask=True, color=None, plot_start_time=False, plot_duration=False,
-                   plot_symbol=False, marker_size=MS_AREA_LARGE, marker_color="black", title=None):
+                   plot_symbol=False, marker_size=MS_AREA_LARGE, marker_color="black", title=None,
+                   draw_bottleneck=False):
     """
     Draw a bout's discrete cell path on the maze, coloured by progress through the bout.
 
@@ -277,6 +292,9 @@ def plot_bout_path(ax, path_df, mask, fig=None, noise=0.1, fig_size=(3, 3),
         Axes title.  None composes the default ``"Mask <name>\\n<animal>, Session
         <idx>, Bout <idx>"`` from ``path_df``, falling back to just the mask name when
         the table carries no animal identity.
+    draw_bottleneck : bool, default False
+        Mark the Mask D bottleneck corridor in red under the path
+        (``Mask.draw_bottleneck``).  Only when ``plot_mask`` is True.
 
     Notes
     -----
@@ -292,6 +310,8 @@ def plot_bout_path(ax, path_df, mask, fig=None, noise=0.1, fig_size=(3, 3),
 
     if plot_mask:
         mask.plot(ax=ax)
+        if draw_bottleneck:
+            mask.draw_bottleneck(ax)
 
     # Jitter as one (n, 2) draw, exactly as Bout.plot did, to preserve the RNG stream.
     xy = path_df[["col", "row"]].to_numpy(dtype=float)

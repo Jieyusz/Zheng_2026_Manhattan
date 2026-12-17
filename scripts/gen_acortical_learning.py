@@ -9,9 +9,12 @@ Saved keys
 ----------
 "{gt} Mask A {data_type}"                    : per-animal Mask-A metric arrays (duration / turn error rate / speed / per-step error rates), gt in {Acortical, Sibling}.
 "{gt} Mask A sortie counts|tiles per corridor" / "Acortical Mask A reward intervals" : per-animal Mask-A behavioral summaries.
+                                             Tiles per corridor = first journey (whole session if no
+                                             traverse); its Acortical arm is the ENTIRE strict-first
+                                             cohort (no learning criterion), unlike the other arrays.
 "Acortical A first journey forward bias"                         : pre-reward beta_hat curve (Acortical arm).
 "Control A first journey forward bias"                           : pre-reward beta_hat curve for the MERGED (sibling + wildtype) control cohort.
-"{gt} Mask O reward intervals|sortie counts|tiles per corridor" : Mask-O baseline summaries.
+"{gt} Mask O reward intervals|sortie counts|tiles per corridor" : Mask-O baseline summaries (tiles per corridor = first journey).
 "Acortical A example {tile steps|bout meta|manifest}" / "Sibling A example manifest" : flat per-bout/per-tile
                                                                  tables for the raster/traverse panels
                                                                  (.parquet); the manifest's `cohort_row`
@@ -59,14 +62,14 @@ def main():
 
     print("Processing Mask A learning data...")
     # === Mask A first-exposure cohorts and example sessions (acortical vs control) ===
-    acortical_a_animals = count_df[count_df.Mask=="A"].Highly_rewarded_animal_list.values[0].split(", ")
+    acortical_a_animals = count_df[count_df.Mask=="A"].Traversed_animal_list.values[0].split(", ")
     # get their first sessions
     acortical_a_sub_df = acortical_mdf[acortical_mdf.Animal.isin(acortical_a_animals)]
 
     acortical_first_a = utils.get_first_learning_session(data, acortical_a_sub_df, mask_name="A", strict_first=True, e_trained="No") # using the strict first a for main figure
 
     def learned_before_other_masks(animal, mask_name="A"):
-        """Did `animal` clear the reward criterion on `mask_name` before meeting any other mask?
+        """Did `animal` traverse `mask_name` before meeting any other mask?
 
         Parameters
         ----------
@@ -78,8 +81,8 @@ def main():
         Returns
         -------
         bool
-            True if some ``mask_name`` session before the animal's first other mask reached
-            ``utils.HIGH_REWARD_NUMBER`` rewards.
+            True if some ``mask_name`` session before the animal's first other mask had
+            >= 1 traverse (the traverse-based learning label, 0 cutoff; see gen_ac_full_group.py).
         """
         animal_df = utils.get_animal_df(acortical_mdf, animal)
         mask_seq = animal_df.Mask.to_list()
@@ -89,7 +92,7 @@ def main():
             if mask_seq[i] != mask_name:
                 continue
             row = animal_df.iloc[i]
-            if data[row.Nickname][row.Session_idx]._n_rewards >= utils.HIGH_REWARD_NUMBER:
+            if data[row.Nickname][row.Session_idx]._n_traverse > 0:
                 return True
         return False
 
@@ -98,11 +101,20 @@ def main():
     dropped = [a for a, ok in clean_learner.items() if not ok]
     if dropped:
         print(f"  EXCLUDED {sorted(dropped)} from the Mask-A first-exposure cohort: "
-              f"learned Mask A only after other masks")
+              f"traversed Mask A only after other masks")
     acortical_first_a = [s for s in acortical_first_a if clean_learner[s.name.split("_")[0]]]
 
     print(f"Number of acortical animals in Mask A: {len(acortical_first_a)}")
     [print(s.name) for s in acortical_first_a]
+
+    # Tiles per corridor (fig:ac_rapid C) scores the ENTIRE first-exposure cohort -- every
+    # acortical mouse that met Mask A directly after Mask O, with no learning criterion --
+    # because it measures exploration before the first reward, which is defined for every
+    # mouse: one that never traverses is still on its first journey when the session ends.
+    acortical_first_a_entire = utils.get_first_learning_session(
+        data, acortical_mdf, mask_name="A", strict_first=True, e_trained="No")
+    print(f"Number of acortical animals in the Mask A tiles-per-corridor cohort (no criterion): "
+          f"{len(acortical_first_a_entire)}")
 
     control_first_a = utils.get_first_learning_session(data, control_mdf, mask_name="A", strict_first=True, e_trained="No")
     print(f"Number of control animals in Mask A: {len(control_first_a)}")
@@ -157,8 +169,10 @@ def main():
         if gt == "Acortical":  # only the Acortical reward-interval curve is plotted
             interval_array = utils.extract_array([s.get_slice_stats(unit="reward intervals") for s in sessions], size=a_roundtrips * 2)
             utils.save_modular_data(f"{gt} Mask A reward intervals", interval_array, save_dir, overwrite=overwrite)
-        # tiles per corridor
-        tpc_list = [s.slice_by_traverse_idx(None, 1).get_tiles_per_corridor() for s in sessions]
+        # tiles per corridor over the first journey (whole session if it has no traverse);
+        # the Acortical arm uses the entire first-exposure cohort, not the traversed subset
+        tpc_sessions = acortical_first_a_entire if gt == "Acortical" else sessions
+        tpc_list = [s.slice_by_traverse_idx(None, 0).get_tiles_per_corridor() for s in tpc_sessions]
         utils.save_modular_data(f"{gt} Mask A tiles per corridor", np.array(tpc_list), save_dir, overwrite=overwrite)
         # Pre-reward first-journey directional persistence.  fig:ac_oa_supp plots Acortical
         # against the *pooled* Control+Wildtype curve computed below, not the Control-only
@@ -206,8 +220,8 @@ def main():
                                 save_dir, overwrite=overwrite)
         sortie_list = [s.get_slice_stats("sortie counts") for s in sessions]
         utils.save_modular_data(f"{gt} Mask O sortie counts", utils.extract_array(sortie_list, size=oe_roundtrips * 2), save_dir, overwrite=overwrite)
-        # tiles per corridor:
-        tpc_list = [s.slice_by_traverse_idx(None, 1).get_tiles_per_corridor() for s in sessions]
+        # tiles per corridor over the first journey (whole session if it has no traverse)
+        tpc_list = [s.slice_by_traverse_idx(None, 0).get_tiles_per_corridor() for s in sessions]
         utils.save_modular_data(f"{gt} Mask O tiles per corridor", np.array(tpc_list), save_dir, overwrite=overwrite)
 
 if __name__ == "__main__":

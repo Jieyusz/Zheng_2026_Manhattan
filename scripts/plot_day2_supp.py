@@ -8,7 +8,7 @@ config.set_plot_style()  # apply manuscript matplotlib style
 save_path = config.parse_save_path()
 
 # Constants
-fig_width, fig_height = 5.8, 6
+fig_width, fig_height = 5.8, 6.9
 n_sessions = 4
 # Data loading
 figure_data_dict = utils.load_all_figure_data()
@@ -16,9 +16,10 @@ figure_data_dict = utils.load_all_figure_data()
 # Figure setup
 FIG = plt.figure(layout="constrained", figsize=(fig_width, fig_height))
 gs0 = FIG.add_gridspec(1, 1,)
-gs00 = gs0[0].subgridspec(7, n_sessions, height_ratios=[1]*7, wspace=0)
-# Axes initialization
+gs00 = gs0[0].subgridspec(8, n_sessions, height_ratios=[1]*8, wspace=0)
+# Axes initialization: rows 0-6 = per-traverse/reward metrics, row 7 = first-journey forward bias
 axes_list = [[FIG.add_subplot(gs00[i, j]) for j in range(n_sessions)] for i in range(7)]
+fb_axes = [FIG.add_subplot(gs00[7, j]) for j in range(n_sessions)]
 
 
 # Metric specifications
@@ -61,6 +62,10 @@ for session_idx in range(n_sessions): # each figure panel
             ax_row[session_idx].tick_params(axis="x", labelbottom=False)
             ax_row[session_idx].set_xlabel("")
 
+# Show every mean and error bar in full: one raised top per row (the row shares a y scale).
+for ax_row in axes_list:
+    plot_utils.raise_ylim_to_data(ax_row)
+
 axes_list[0][-1].legend(handles=plot_objects, labels=[f"Mask {m}" for m in ["A", "B", "C"]], loc="upper right", fontsize=plot_utils.TICK_SIZE)
 for i, (_unit, _axes, _stat, _ylim, _xlabel, ylabel, _chance) in enumerate(metrics):
     for j in range(n_sessions):
@@ -70,10 +75,24 @@ for i, (_unit, _axes, _stat, _ylim, _xlabel, ylabel, _chance) in enumerate(metri
                                     right=False, labelright=False)
     axes_list[i][0].set_ylabel(ylabel)
 
+# Row H: pre-reward first-journey forward bias per Day-2 session. Day-2 "first journey" = before that session's first reward;
+# those animals are not reward-naive, so only Day 1 carries the latent-learning reading.
+fb = figure_data_dict["Wildtype two day first journey forward bias"]
+for session_idx, ax in enumerate(fb_axes):
+    first = session_idx == 0  # axis labels on the first column only
+    plot_utils.format_forward_bias_axes(ax, ylim=(0.25, 1), **({} if first else dict(xlabel=None, ylabel=None)))
+    session_fb = fb[fb["Session"] == session_idx + 2]  # Session 2-5 = Day 2.1-2.4
+    for mask_name in ["A", "B", "C"]:
+        cell = session_fb[session_fb["Mask"] == mask_name]
+        plot_utils.plot_forward_bias_curve(ax, cell["x"], cell["beta"], cell["se"],
+                                           color=plot_utils.mask_colors[mask_name])
+    ax.tick_params(axis="y", labelleft=first)
+# no legend: mask colours are keyed in row A, and the dashed null matches rows E-G
+
 # Reserve a thin strip at the far left for the panel letters, nudging every axis (and its
 # y-label) rightwards so the letters do not collide with the left-column labels.
 
 FIG.get_layout_engine().set(rect=(0.01, 0.0, 1.0, 1.0))
-plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.01, 0.86), (0.01, 0.69), (0.01, 0.56),
-                                   (0.01, 0.43), (0.01, 0.30), (0.01, 0.18)])
+plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.01, 0.875), (0.01, 0.73), (0.01, 0.615),
+                                   (0.01, 0.52), (0.01, 0.40), (0.01, 0.30), (0.01, 0.17)])
 config.save_figure(FIG, "day2_supp.pdf", save_path)

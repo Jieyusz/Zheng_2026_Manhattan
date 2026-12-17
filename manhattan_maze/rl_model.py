@@ -44,7 +44,9 @@ __all__ = [
     # corridor agent
     "neighbors_from_adjacency",
     "train_on_journey",
+    "simulate_walk_corridors",
     "simulate_walk",
+    "journey_choice_ratio",
     "hybrid_error_readout",
     "agent_error_matrix",
     "cohort_rl_error_rate",
@@ -52,6 +54,7 @@ __all__ = [
     "random_walk_to_goal",
     "bottleneck_choice_prob",
     "greedy_corridor_error",
+    "greedy_selfplay_readout",
     "selfplay_curve",
     "cohort_selfplay",
     # turn agent
@@ -164,9 +167,9 @@ def train_on_journey(q_table, journey, goal, neighbors, adj_mat, gamma, alpha):
             q_table[ca, cb] += alpha * (target - q_table[ca, cb])
 
 
-def simulate_walk(q_table, start, goal, neighbors, distances, rng, max_steps):
+def simulate_walk_corridors(q_table, start, goal, neighbors, rng, max_steps):
     """
-    One hybrid greedy/random walk from ``start`` to ``goal``; return its distance sequence.
+    One hybrid greedy/random walk from ``start`` to ``goal``; return its corridor sequence.
 
     At each corridor the agent acts GREEDILY when its Q over the available next-corridors is
     informative (``ptp > 0``), otherwise it takes a RANDOM adjacent step (random-walker
@@ -174,8 +177,8 @@ def simulate_walk(q_table, start, goal, neighbors, distances, rng, max_steps):
 
     Returns
     -------
-    np.ndarray
-        Distance-to-reward at each visited corridor (``distances`` indexed by the trajectory).
+    np.ndarray of int
+        Visited corridor indices, ``start`` first (``goal`` last unless ``max_steps`` ran out).
     """
     corridor = start
     traj = [corridor]
@@ -190,7 +193,47 @@ def simulate_walk(q_table, start, goal, neighbors, distances, rng, max_steps):
         else:                                           # uninformative -> random adjacent step
             corridor = acts[rng.integers(len(acts))]
         traj.append(corridor)
-    return distances[np.asarray(traj, dtype=int)]
+    return np.asarray(traj, dtype=int)
+
+
+def simulate_walk(q_table, start, goal, neighbors, distances, rng, max_steps):
+    """
+    One hybrid greedy/random walk (:func:`simulate_walk_corridors`); return its distance sequence.
+
+    Returns
+    -------
+    np.ndarray
+        Distance-to-reward at each visited corridor (``distances`` indexed by the trajectory).
+    """
+    return distances[simulate_walk_corridors(q_table, start, goal, neighbors, rng, max_steps)]
+
+
+def journey_choice_ratio(traj, gateway, target):
+    """
+    Per-journey bottleneck choice ratio: the fraction of ``gateway`` exits that enter ``target``.
+
+    The mouse estimator of the bottleneck-choice panels
+    (``Session.get_bottleneck_choice_ratio``: transition-matrix entry ``[target, gateway]`` of
+    one journey), applied to a model rollout. Every exit counts, retreats included, so its
+    memoryless-walker expectation is :func:`manhattan_maze.random_walk.walker_choice_ratio`
+    (~0.30 on Mask D), not ``1/deg(gateway)``.
+
+    Parameters
+    ----------
+    traj : array-like of int
+        Corridor sequence of one journey [corridor index].
+    gateway, target : int
+        Gateway corridor whose exits are scored, and the neighbor counted as a hit.
+
+    Returns
+    -------
+    float
+        Ratio in ``[0, 1]``; NaN if the journey never leaves ``gateway`` (excluded downstream,
+        as for the walker null).
+    """
+    traj = np.asarray(traj, dtype=int)
+    exits = traj[1:][traj[:-1] == gateway]
+    return float(np.mean(exits == target)) if exits.size else np.nan
 
 
 def hybrid_error_readout(q_table, start, goal, neighbors, distances, n_pos, rng, n_walks):
@@ -326,7 +369,12 @@ def random_walk_to_goal(start, goal, neighbors, rng, max_steps):
 def bottleneck_choice_prob(q_table, gateway, neighbors, bottleneck):
     """P(agent steps ``gateway``->``bottleneck``) under the greedy/random-fallback policy on the
     frozen Q-table: greedy (ties uniform) where Q over the gateway's neighbours is informative,
-    else uniform over neighbours (chance ``1/deg``)."""
+    else uniform over neighbours (chance ``1/deg``).
+
+    A single-DECISION probability, kept for the exploration notebooks. It is NOT the figure
+    readout: the bottleneck-choice panels score the per-journey ratio of the mice
+    (:func:`journey_choice_ratio`, via :func:`greedy_selfplay_readout`), whose chance level is
+    the walker null (~0.30), not this function's ``1/deg = 0.2``."""
     acts = neighbors[gateway]
     qv = q_table[gateway, acts]
     if np.ptp(qv) > _PTP_TOL:
@@ -348,22 +396,44 @@ def greedy_corridor_error(q_table, start, goal, neighbors, distances, rng, n_wal
         for _ in range(n_walks)]))
 
 
+def greedy_selfplay_readout(q_table, start, goal, gateway, bottleneck, neighbors, distances, rng,
+                            n_walks, max_steps, error_type="count"):
+    """Corridor error and bottleneck choice of the frozen greedy/random-fallback policy, both
+    scored on the SAME ``n_walks`` rollouts with the mouse estimators: corridor error as in
+    :func:`greedy_corridor_error` (identical RNG use, so its values are unchanged) and the
+    per-journey :func:`journey_choice_ratio` at ``gateway``, averaged over rollouts.
+
+    Returns
+    -------
+    (float, float)
+        ``(corridor error, bottleneck choice ratio)``.
+    """
+    readout = calculate_seq_error_rate if error_type == "rate" else calculate_seq_error
+    errs, ratios = [], []
+    for _ in range(n_walks):
+        traj = simulate_walk_corridors(q_table, start, goal, neighbors, rng, max_steps)
+        errs.append(readout(distances[traj]))
+        ratios.append(journey_choice_ratio(traj, gateway, bottleneck))
+    return float(np.mean(errs)), float(np.nanmean(ratios))
+
+
 def selfplay_curve(start, goal, gateway, bottleneck, adj_mat, distances, rng,
                    n_traverses, n_walks, gamma, alpha, max_steps=5000, error_type="count"):
-    """One self-play agent: per traverse, read out greedy corridor error + P(gateway->bottleneck)
-    BEFORE the reward, then experience one memoryless random walk to the goal and TD(0)-update.
+    """One self-play agent: per traverse, read out (:func:`greedy_selfplay_readout`) corridor error
+    and the per-journey bottleneck choice ratio BEFORE the reward, then experience one memoryless
+    random walk to the goal and TD(0)-update.
 
     ``error_type`` ("count"/"rate") selects the corridor-error readout units. Returns ``(err, bn)``
     length-``n_traverses`` vectors. Readout-before-reward makes traverse 0 (column 0) the beta=0.5
-    null for both metrics."""
+    walker null for both metrics (bottleneck: ``random_walk.walker_choice_ratio``, ~0.30)."""
     neighbors = neighbors_from_adjacency(adj_mat)
     q = np.zeros((adj_mat.shape[0], adj_mat.shape[0]), dtype=float)
     err = np.empty(n_traverses)
     bn = np.empty(n_traverses)
     for t in range(n_traverses):
-        err[t] = greedy_corridor_error(q, start, goal, neighbors, distances, rng, n_walks, max_steps,
-                                       error_type=error_type)
-        bn[t] = bottleneck_choice_prob(q, gateway, neighbors, bottleneck)
+        err[t], bn[t] = greedy_selfplay_readout(q, start, goal, gateway, bottleneck, neighbors,
+                                                distances, rng, n_walks, max_steps,
+                                                error_type=error_type)
         experience = [random_walk_to_goal(start, goal, neighbors, rng, max_steps)]
         train_on_journey(q, experience, goal, neighbors, adj_mat, gamma, alpha)
     return err, bn

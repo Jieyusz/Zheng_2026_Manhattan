@@ -68,8 +68,8 @@ gs0 = FIG.add_gridspec(2, 1, height_ratios=[1, 0.8])
 
 # row 1: genotype comparison under Mask D
 gs00 = gs0[0].subgridspec(1, 3)
-d_panels = [(mask_d_dict("reward intervals", "reward intervals"), "Reward #", "Interval (s)", 30 * 60),
-            (mask_d_dict("sortie counts", "sortie counts"), "Reward #", "Sorties", 30),
+d_panels = [(mask_d_dict("sortie counts", "sortie counts"), "Reward #", "Sorties", 30),
+            (mask_d_dict("reward intervals", "reward intervals"), "Reward #", "Interval (s)", 30 * 60),
             (mask_d_dict("traverse duration", "duration"), "Traverse #", "Duration (s)", 300)]
 axes_d = [FIG.add_subplot(gs00[i]) for i in range(3)]
 for i, (ax, (data, xlabel, ylabel, ylim)) in enumerate(zip(axes_d, d_panels)):
@@ -118,6 +118,9 @@ _sim_top = max(ax_sim_ac.get_ylim()[1], ax_sim_gt.get_ylim()[1])
 for _ax in (ax_sim_ac, ax_sim_gt):
     _ax.set_ylim(0, _sim_top)
 ax_sim_gt.yaxis.set_visible(False)
-plot_utils.add_letter_labels(FIG, [(0.01, 0.98), (0.35, 0.98), (0.67, 0.98),
+plot_utils.add_letter_labels(FIG, [(0.01, 0.98), (0.325, 0.98), (0.67, 0.98),
                                    (0.01, 0.44), (0.72, 0.44), (0.88, 0.44)])
+# Show every mean and error bar in full: only the top moves, the bottom stays at 0.
+for ax in axes_d:
+    plot_utils.raise_ylim_to_data([ax])
 config.save_figure(FIG, "ac_d_supp.pdf", save_path)

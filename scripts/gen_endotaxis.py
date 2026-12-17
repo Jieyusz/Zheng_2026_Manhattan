@@ -5,8 +5,8 @@ Mask-D bottleneck-transition panels (fig:maskd / fig:maskd_supp).
 Runs the endotaxis navigation model along the example animals' first-journey corridor
 sequences (Mask A linear track and Mask D), and builds the outskirt-removed Mask-D
 corridor-transition matrices / adjacency used as the schematic index space. Consumes the
-example-session caches written earlier in the pipeline, so it runs last (see
-``batch_generate_figure_data.py`` phase 4).
+``"Mask A example manifest"`` written by ``gen_wildtype_two_day_data.py``, so it runs after
+the producers (``batch_generate_figure_data.py`` phase 3, alongside ``gen_curve_fits.py``).
 
 Saved keys
 ----------
@@ -20,11 +20,16 @@ Saved keys
 "Wildtype D corridor adjacency"            : (18, 18) static reduced corridor graph in display order.
 "Wildtype D example learned signal Out" / "... learned adjacency Out"
                                            : endotaxis learned signal / adjacency over learning (Mask D, Out goal).
+"Mask D random walk corridor seq"          : (T,) seeded memoryless random walk Home->Out->Home on the reduced
+                                             corridor graph, display order (config.ENDOTAXIS_MASK_D_RANDOM_WALK_SEED).
+"Mask D random walk learned signal Out" / "... learned adjacency Out"
+                                           : endotaxis learned log goal signal / adjacency along that walk
+                                             (fig:algo C-E), display order.
 See docs/data_contracts.md §12 for shapes/units and the consuming plot scripts.
 
 Run (m_maze env, from scripts/, repo on PYTHONPATH):
     python gen_endotaxis.py --overwrite
-Also picked up automatically by ``batch_generate_figure_data.py`` (final phase).
+Also picked up automatically by ``batch_generate_figure_data.py`` (phase 3).
 """
 import manhattan_maze as mm
 from manhattan_maze import utils, endotaxis
@@ -76,7 +81,7 @@ def main():
     # === Endotaxis model on Mask D (example animal, Out and Home goals) ===
     print("Learning Mask D")
     d_example_id = config.MASK_D_EXAMPLE_ID
-    # Use the example session from the main figure (plot_d_motif). Resolved by nickname,
+    # Use the Mask D example session (fig:maskd B, fig:maskd_supp H). Resolved by nickname,
     # exactly as gen_wildtype_d_data.py exports it: the `[-3:]` slice this used to take is
     # positional over a cohort that grows with each recovered recording, so the two
     # producers would have silently disagreed about which mouse `example 1` is.
@@ -114,6 +119,22 @@ def main():
     # bottleneck-transition schematic (plot_d_full / plot_d_supp).
     corridor_adjacency = mask_d_wo_skirt.corridors_adj_mat[np.ix_(corridor_index_order, corridor_index_order)]
     utils.save_modular_data("Wildtype D corridor adjacency", corridor_adjacency, save_dir, overwrite=overwrite)
+
+    # === Endotaxis on a seeded memoryless random walk (fig:algo C-E) ===
+    # A model-only input in place of a mouse trajectory: one outbound and one homebound journey,
+    # sorties included, whose lengths match the beta=0.5 expected first-passage times. Run in
+    # display order throughout (endotaxis is label-equivariant; the seed's walk is not).
+    rw_home = int(order_operator[config.ENDOTAXIS_MASK_D_HOME_CORRIDOR])
+    rw_out = int(order_operator[config.ENDOTAXIS_MASK_D_OUT_CORRIDOR])
+    rw_seq = endotaxis.random_walk_journeys(corridor_adjacency, rw_home, rw_out,
+                                            seed=config.ENDOTAXIS_MASK_D_RANDOM_WALK_SEED)
+    _, rw_Ms, rw_Gs = endotaxis.Learn_Mouse_tr(np.asarray(corridor_adjacency, dtype=float), rw_seq,
+                                               ga, th, endotaxis_alpha, de, bi=True, goal=rw_out)
+    rw_signal = np.log(np.minimum([g[0] @ endotaxis.map_lin(M, ga) for g, M in zip(rw_Gs, rw_Ms)], 1.0) + 0.1)
+    utils.save_modular_data("Mask D random walk corridor seq", rw_seq, save_dir, overwrite=overwrite)
+    utils.save_modular_data("Mask D random walk learned signal Out", rw_signal, save_dir, overwrite=overwrite)
+    utils.save_modular_data("Mask D random walk learned adjacency Out", np.asarray(rw_Ms),  # (T, 18, 18) -> .npy
+                            save_dir, overwrite=overwrite)
     home_corr = config.ENDOTAXIS_MASK_D_HOME_CORRIDOR # when outskirt is removed
     goal_corr = config.ENDOTAXIS_MASK_D_OUT_CORRIDOR
     # learn

@@ -69,10 +69,9 @@ for i, (ax, (data, xlabel, ylabel, ylim)) in enumerate(zip(axes_row1, row1_panel
     else:
         ax.get_legend().remove()
 
-# row 2: the three graph error rates across the mask sequence
+# row 2: turn and corridor error rates across the mask sequence, then forward bias (panel F)
 error_panels = [("traverse turn error rate", "turn error rate", "Turn error rate", "turn"),
-                ("traverse corridor error rate", "corridor error rate", "Corridor error rate", "corridor"),
-                ("traverse tile error rate", "tile error rate", "Tile error rate", "tile")]
+                ("traverse corridor error rate", "corridor error rate", "Corridor error rate", "corridor")]
 axes_row2 = []
 for i, (metric, first_a_metric, ylabel, chance) in enumerate(error_panels):
     ax_error = FIG.add_subplot(gs0[1, i])
@@ -87,6 +86,24 @@ for i, (metric, first_a_metric, ylabel, chance) in enumerate(error_panels):
     plot_utils.plot_chance_line(
         ax_error, config.TURN_ERROR_CHANCE if chance == "turn"
         else random_walk.walker_error_rate(figure_data_dict["masks"]["A"], unit=chance))
+
+# Panel F: forward bias over the pre-reward first journey, one curve per condition. First A is the
+# fig:ac_oa_supp I Acortical curve; all four come from the same estimator. ylim is raised to 1
+# because the later masks run above the house default of 0.8.
+ax_beta = FIG.add_subplot(gs0[1, 2])
+plot_utils.format_forward_bias_axes(ax_beta, ylim=(0, 1), chance_label=None)
+forward_bias_keys = {"First A": "Acortical A first journey forward bias",
+                     "Repeat A": "Acortical Mask A repeat first journey forward bias",
+                     "Mask B": "Acortical Mask B first journey forward bias",
+                     "Mask C": "Acortical Mask C first journey forward bias"}
+for condition, key in forward_bias_keys.items():
+    # lighter band than the single-pair panel I (0.25): four SE bands overlap here
+    plot_utils.plot_forward_bias_curve(ax_beta, *figure_data_dict[key],
+                                       color=mask_color_dict[condition], alpha=0.15)
+
+# Show every mean and error bar in full (top only; each panel keeps its own y scale).
+for ax in axes_row1 + axes_row2:
+    plot_utils.raise_ylim_to_data([ax])
 
 # one letter per panel, in reading order; x is shared down each column of the 2x3 grid
 plot_utils.add_letter_labels(FIG, [(0.01, 0.98), (0.34, 0.98), (0.67, 0.98),

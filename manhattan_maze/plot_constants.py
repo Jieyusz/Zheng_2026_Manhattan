@@ -81,6 +81,7 @@ Z_TOP = 20          # arrows and callouts that must never be occluded
 # --- Colours: mask / cohort / condition palettes --------------------------------------
 mask_colors = {'O': 'tab:gray', 'A': 'tab:blue', 'B': 'tab:red', 'C': 'tab:green', 'D': 'tab:purple',
                'E': 'tab:pink', 'F':'tab:olive'}
+FAILED_COLOR = "#5a5a5a"  # outline of "failed" (never traversed) mice/masks, next to mask_colors fills
 
 # --- Cohort palette (Okabe-Ito, colour-blind safe) ------------------------------------
 ACORTICAL_COLOR = "#E69F00"

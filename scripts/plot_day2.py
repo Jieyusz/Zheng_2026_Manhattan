@@ -93,7 +93,8 @@ def plot_two_day_curve_fit(axes, fit_results, upper_y=150, ylabel="Duration (s)"
         ``(bs, ds, summary_df, bootstrap_curves)``. ``session`` is 1-based; ``mask`` is
         one of ``"A"``, ``"B"``, ``"C"``.
     upper_y : float, optional
-        Upper y-axis limit, in the metric's units (seconds for duration).
+        Minimum upper y-axis limit, in the metric's units (seconds for duration). Raised
+        (shared across the row) when a curve or CI band would otherwise be clipped.
     ylabel : str, optional
         Y-axis label for the Day-1 axis.
 
@@ -112,6 +113,9 @@ def plot_two_day_curve_fit(axes, fit_results, upper_y=150, ylabel="Duration (s)"
     if chance_level is not None:
         for ax in axes:
             plot_utils.plot_chance_line(ax, chance_level)
+
+    for (s, _m), fit in fit_results.items():  # full CI bands; one shared top for the row
+        upper_y = plot_utils.fit_band_upper_y([fit[3]], (day1_x if s == 1 else day2_x) + 0.5, upper_y)
 
     axes[0].set_xlabel("Traverse #")
     axes[0].set_xlim(0.5, day1_x + 0.5)

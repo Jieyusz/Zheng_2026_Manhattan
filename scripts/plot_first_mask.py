@@ -130,7 +130,7 @@ plot_utils.plot_phase_lines(ax_h, [2.5, 22.5])
 ax_h.legend(handles=[(c_out, c_home), (t_out, t_home)], labels=["Corridor", "Tile"],
             handler_map={tuple: HandlerTuple(ndivide=None)}, loc="upper right",
             fontsize=plot_utils.TICK_SIZE)
-# Memoryless-walker null per metric, in the series colour (corridor 0.44, tile 0.50).
+# Memoryless-walker null per metric, in the series colour (corridor 0.40, tile 0.49).
 for _unit, _color in (("corridor", scatter_colors[0]), ("tile", scatter_colors[1])):
     plot_utils.plot_chance_line(ax_h, random_walk.walker_error_rate(mask, unit=_unit),
                                 color=_color)
@@ -139,4 +139,6 @@ plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.22, 0.99), (0.45, 0.99),
                                    (0.01, 0.81), (0.01, 0.63), (0.01, 0.42), (0.01, 0.23), (0.55, 0.23)])
 
 # Save the figure
+# Show every mean and error bar in full: only the top moves, the bottom stays at 0.
+plot_utils.raise_ylim_to_data([ax_g])
 config.save_figure(FIG, "first_mask.pdf", save_path)

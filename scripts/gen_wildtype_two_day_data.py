@@ -25,7 +25,8 @@ Saved keys
                                                                    direction/set_idx/animal_idx.
 "masks"                                                          : mask geometry (.pkl; allowlisted as a live-object cache --
                                                                    Mask objects must be called as objects).
-"Wildtype Mask A|O ... tiles per corridor|reward intervals|sortie counts" : Mask-A/Mask-O baseline summaries.
+"Wildtype Mask A|O ... tiles per corridor|reward intervals|sortie counts" : Mask-A/Mask-O baseline summaries
+                                                                   (tiles per corridor = first journey).
 See docs/data_contracts.md §12.
 
 Run (m_maze env, from scripts/, repo on PYTHONPATH):
@@ -128,8 +129,8 @@ def main():
 
     reward_array = utils.extract_array([s.get_slice_stats(unit="reward intervals") for s in day1_sessions], size=n_traverses)
     utils.save_modular_data("Wildtype A reward intervals", reward_array, save_dir, overwrite=overwrite)
-    # tpc for the first 4 rewards:
-    tpc_list = [s.slice_by_traverse_idx(None, 1).get_tiles_per_corridor() for s in day1_sessions]
+    # tiles per corridor over the first journey (whole session if it has no traverse)
+    tpc_list = [s.slice_by_traverse_idx(None, 0).get_tiles_per_corridor() for s in day1_sessions]
     utils.save_modular_data(f"Wildtype Mask A tiles per corridor", np.array(tpc_list), save_dir, overwrite=overwrite)
 
     # === Day-1 Mask A first-journey empirical forward bias (beta_hat) curve ===
@@ -150,8 +151,8 @@ def main():
     o_intervals = [session.reward_interval_seconds for session in o_sessions]
     int_array = utils.extract_array(o_intervals, size=n_traverses)
     utils.save_modular_data("Wildtype O reward intervals", int_array, save_dir, overwrite=overwrite)
-    # get the tiles per corridors in the first 4 rewards
-    tpc_list = [s.slice_by_traverse_idx(None, 1).get_tiles_per_corridor() for s in o_sessions]
+    # tiles per corridor over the first journey (whole session if it has no traverse)
+    tpc_list = [s.slice_by_traverse_idx(None, 0).get_tiles_per_corridor() for s in o_sessions]
     utils.save_modular_data(f"Wildtype Mask O tiles per corridor", np.array(tpc_list), save_dir, overwrite=overwrite)
     # Sorties per reward, the wildtype counterpart of the "{gt} Mask O sortie counts" arrays
     o_sortie_list = [s.get_slice_stats("sortie counts") for s in o_sessions]

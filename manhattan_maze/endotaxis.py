@@ -174,6 +174,42 @@ def random_walk_complete(A, start, seed=0):
     return path
 
 
+def random_walk_journeys(A, start, goal, seed):
+    """Seeded memoryless (beta = 0.5) random walk: one outbound then one homebound journey.
+
+    The walker starts at ``start``, steps uniformly among the graph neighbours until it first
+    reaches ``goal`` (the outbound journey, including any sorties back to ``start``), then
+    continues until it first returns to ``start`` (the homebound journey, including any
+    sorties back to ``goal``). Each leg's expected length is the first-passage time
+    :func:`manhattan_maze.random_walk.completion_time` at ``beta = 0.5``.
+
+    Parameters
+    ----------
+    A : array_like, shape (n, n)
+        Symmetric 0/1 corridor adjacency. The neighbour order (and therefore the walk a given
+        ``seed`` produces) depends on the node labelling, so pass the same ordering every time.
+    start, goal : int
+        Node indices of the Home and Out corridors in ``A``'s labelling.
+    seed : int
+        Seed for a local ``numpy.random.Generator``.
+
+    Returns
+    -------
+    np.ndarray of int, shape (T,)
+        The visited nodes, ``start ... goal ... start``; ``T - 1`` steps in total.
+    """
+    rng = np.random.default_rng(seed)
+    A = np.asarray(A, dtype=float)
+    neighbors = [np.nonzero(a == 1)[0] for a in A.T]
+    path = [int(start)]
+    for target in (int(goal), int(start)):
+        while True:
+            path.append(int(rng.choice(neighbors[path[-1]])))
+            if path[-1] == target:
+                break
+    return np.asarray(path)
+
+
 #: Hard cap on :func:`endo_gradient_walk` iterations -- a goal signal with no usable
 #: gradient would otherwise loop forever.  Far above any real corridor-graph path.
 _GRADIENT_WALK_STEP_CAP = 500

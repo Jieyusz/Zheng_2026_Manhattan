@@ -483,14 +483,21 @@ def color_bouts_from_indices(ax, h_indices, o_indices):
     bout_type_counts = []
     bout_change_locs = []
     patches = []
-    for (x0, a), (x1, b) in zip(events[:-1], events[1:]):
+    # Labels hang from the start of their span (va="top" on the step-downward, inverted y axis
+    # both callers set). A label on a SHORT final span would hang past the end of the strip, so
+    # it is instead sat on the strip's end (va="bottom"), i.e. kept inside the bar.
+    total_span = events[-1][0] - events[0][0]
+    short_tail = 0.08 * total_span  # ~ one label height on the strip
+    for k, ((x0, a), (x1, b)) in enumerate(zip(events[:-1], events[1:])):
         if x1 == x0:
             continue  # zero-width span
         bout_type = f"{a}-{b}"
         color = bout_color_dict.get(bout_type)
         if bout_type not in bout_type_counts:
             bout_type_counts.append(bout_type)
-            ax.text(0.5, x0, bout_type, ha="center", va="top", fontsize=FONT_SIZE, color=color)
+            is_short_tail = (k == len(events) - 2) and (events[-1][0] - x0 < short_tail)
+            ax.text(0.5, events[-1][0] if is_short_tail else x0, bout_type, ha="center",
+                    va="bottom" if is_short_tail else "top", fontsize=FONT_SIZE, color=color)
             bout_change_locs.append((x0, color))
         p = ax.axhspan(x0, x1, color=color, alpha=0.25, zorder=Z_SHADE, linewidth=0)
         patches.append(p)

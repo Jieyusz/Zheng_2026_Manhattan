@@ -332,6 +332,19 @@ class Mask:
                 radius=0.35, color=color, fill=False, linewidth=linewidth,
             ))
 
+    def draw_bottleneck(self, ax, corridors=(1,)):
+        """Draw red lines along both edges of each corridor (default: Mask D bottleneck, row 1).
+
+        Corridor ``c < size`` is row ``y = c``; ``c >= size`` is column ``x = c - size``.
+        """
+        for c in corridors:
+            if c < self.size:
+                for y in (c, c + 1):
+                    ax.plot([0, self.size], [y, y], color="red", linewidth=LW_HAIRLINE)
+            else:
+                for x in (c - self.size, c - self.size + 1):
+                    ax.plot([x, x], [0, self.size], color="red", linewidth=LW_HAIRLINE)
+
     def plot_with_shortest_path(self, ax=None, path_linewidth=LW_EMPHASIS, holes_list=None,
                                 maskd_bottleneck=False, plot_ho=False, title=None):
         """
@@ -347,7 +360,8 @@ class Mask:
             Explicit waypoint sequence.  If None, uses ``self.holes_list`` (or a Mask D
             hardcoded sequence when ``self.name == 'D'``).
         maskd_bottleneck : bool, optional
-            If True, draw horizontal and vertical red lines marking the Mask D bottleneck.
+            If True, draw red lines (``draw_bottleneck``) around both mandatory Mask D
+            corridors: the central bottleneck (row 1) and the Out column.
         title : str or None, optional
             Panel heading.  ``None`` (default) draws ``"Mask <name>"`` in the mask colour;
             pass ``""`` to suppress it when the caller supplies its own heading or wants
@@ -401,12 +415,10 @@ class Mask:
         ax.set_aspect("equal", "box")
 
         if maskd_bottleneck:
-            ax.plot([0, self.size], [1, 1], color="red", linewidth=LW_HAIRLINE)
-            ax.plot([0, self.size], [2, 2], color="red", linewidth=LW_HAIRLINE)
-            ax.plot([self.size // 2, self.size // 2], [0, self.size],
-                    color="red", linewidth=LW_HAIRLINE)
-            ax.plot([self.size // 2 + 1, self.size // 2 + 1], [0, self.size],
-                    color="red", linewidth=LW_HAIRLINE)
+            # Both topologically mandatory corridors: the central bottleneck (row 1) and
+            # the Out column (size + size // 2), matching plot_schematic_d_graph's two
+            # red-ringed nodes.  Trajectory panels mark only the analysed bottleneck.
+            self.draw_bottleneck(ax, corridors=[1, self.size + self.size // 2])
 
         if plot_ho:
             ax.text(home_xy[0][0], home_xy[0][1], s="H",

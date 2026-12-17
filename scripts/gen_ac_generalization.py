@@ -2,8 +2,17 @@
 Generate the acortical/control generalization figure data (fig:ac_mem_gen, fig:ac_bc_supp, fig:ac_d_supp, fig:ac_ef_supp).
 
 Covers generalization to new masks: the repeat-A sessions and the intermediate masks
-(B/C/D/E/F). Reads the learning-count table written by ``gen_count_df.py`` to select animals
-that actually contributed data per mask.
+(B/C/D/E/F). Reads two tables written by ``gen_ac_full_group.py``: the learning-count table
+(Mask E/F, the Mask-D cohort = ``Experienced_animal_list``, the tiles-per-corridor learner tag)
+and "Acortical full group sessions" (the per-session ``Prior_experience`` flag, a lookup).
+
+Acortical generalization cohort (repeat A, B, C, D) = PRIOR EXPERIENCE, order-aware: a mouse
+enters a mask's cohort only if it made >= 1 traverse on some layout other than Mask O -- a named
+mask or a variant layout such as AO/DT -- in a segment recorded strictly BEFORE the analysed
+session (``Prior_experience``; a mirrored copy of the target, ``D_flipped`` for Mask D, does not
+count). The analysed session is the 2nd Mask-A session (repeat A), the first B/C session, and for
+Mask D the first D session after experience that has a traverse (else the first D session after
+experience: an all-NaN row that still counts the mouse as introduced to Mask D).
 
 Only the (cohort, mask, metric) combinations a panel draws are cached -- Mask B/C are an
 Acortical-only story, Mask D is a duration curve for both cohorts, and Mask E/F are
@@ -13,8 +22,12 @@ Saved keys
 ----------
 "{gt} Mask {mask} traverse {metric}|reward intervals|sortie counts" : per-genotype per-mask summaries (gt in {Acortical, Sibling}; mask in B/C/D/E/F).
 "Acortical Mask A repeat {metric}|repeat traverse {metric}"         : repeat-A within-animal comparison.
+"Acortical {Mask A repeat|Mask B|Mask C} first journey forward bias" : (3, 18) first-journey beta_hat curve
+                                             (x, mean, SE), same estimator as the First A curve; fig:ac_bc_supp F.
 "{gt} D average traverse similarity" / "Acortical D similarity matrices" : Mask-D path-similarity (adjusted Jaccard).
-"{gt} Mask D goal transition array" / "{gt} Mask D tiles per corridor" : Mask-D per-reward bottleneck-choice series + tiles-per-corridor.
+"{gt} Mask D goal transition array" / "{gt} Mask D tiles per corridor" : Mask-D per-reward bottleneck-choice series + tiles-per-corridor
+                                             (first journey, whole session if no traverse; the Acortical arm is the
+                                             ENTIRE Mask-D cohort, rows = (traversed 0/1, tpc)).
 "Acortical E traverse example {bout steps|bout meta}"            : flat per-bout tables
                                              for the Mask-E example traverses (.parquet); `label` holds the
                                              config.ACORTICAL_E_EXAMPLE_TRAVERSES index.
@@ -52,39 +65,52 @@ def main():
 
 
     # === Generalization cohorts: mask-learning order for later masks (A..E) ===
-    # Read the learning-count table (written by gen_acortical_learning.py) and build
-    # the per-animal mask-order dataframes (Mask_order>0 = a later, non-first mask)
-    # for acortical and control groups, used by the generalization analyses.
-    # Learning curves of later masks
+    # Per-animal mask-order dataframes (Mask_order>0 = a later, non-first mask) for both groups.
+    # Acortical rows are further restricted to PRIOR EXPERIENCE (module docstring): >= 1 traverse
+    # on a non-O layout recorded strictly before the analysed session.
     control_names = control_mdf.Animal.unique().tolist()
-    ac_gen_all_names = []
-    for mask in ["A", "B", "C", "D", "E"]:
-        ac_gen_all_names.extend(count_df[count_df.Mask==mask].Highly_rewarded_animal_list.values[0].split(", "))
-    ac_gen_names = sorted(set(ac_gen_all_names))  # unique, deterministic
-    ac_gen_df = utils.create_mask_learn_seq_df(acortical_mdf, ac_gen_names, mask_list=["A", "B", "C", "D", "E"])
+    ac_names = sorted(acortical_mdf.Animal.unique())  # deterministic order
+    # Session-level prior-experience flags, computed once by gen_ac_full_group.py (which scans every
+    # layout segment, variant layouts included). A missing key raises: the table is stale.
+    full_sessions = pd.read_parquet(save_dir / "Acortical full group sessions.parquet")
+    prior_experience = {(n, int(i)): bool(p) for n, i, p in
+                        zip(full_sessions.Nickname, full_sessions.Session_idx, full_sessions.Prior_experience)}
+
+    def has_prior_experience(nickname, session_idx):
+        return prior_experience[(nickname, int(session_idx))]
+
+    ac_gen_df = utils.create_mask_learn_seq_df(acortical_mdf, ac_names, mask_list=["A", "B", "C", "D", "E"])
     ac_gen_df = ac_gen_df[ac_gen_df.Mask_order>0]
+    # B/C are analysed at their FIRST session, so experience must precede it. Mask D's cohort comes
+    # from the count df below (it may analyse a LATER D session, e.g. 780), so its rows pass through.
+    ac_gen_df = ac_gen_df[[r.Mask == "D" or has_prior_experience(r.Nickname, r.Session_idx)
+                           for r in ac_gen_df.itertuples()]]
     ct_gen_df = utils.create_mask_learn_seq_df(control_mdf, control_names, mask_list=["A", "B", "C", "D", "E"])
     ct_gen_df = ct_gen_df[ct_gen_df.Mask_order>0]
 
     # get the ones where these animals repeated Mask A the second time
-    def get_a_repeat_sessions(data, m_df, animal_names):
+    def get_a_repeat_sessions(data, m_df, animal_names, require_experience=False):
+        """2nd Mask-A session per animal; with `require_experience`, only if prior experience precedes it."""
         repeat_sessions = []
         for animal in animal_names:
             repeat_df = utils.get_animal_repeated_mask_df(m_df, animal, "A").reset_index(drop=True)
             if len(repeat_df) <=1:
+                continue
+            if require_experience and not has_prior_experience(repeat_df.Nickname[1], repeat_df.Session_idx[1]):
                 continue
             # only use the ones with more sessions
             sub_sessions = utils.get_session_list_from_df(data, repeat_df)
             repeat_sessions.append(sub_sessions[1]) # get the second session where A was repeated
         return repeat_sessions
 
-    ac_repeat_sessions = get_a_repeat_sessions(data, acortical_mdf, ac_gen_names)
+    ac_repeat_sessions = get_a_repeat_sessions(data, acortical_mdf, ac_names, require_experience=True)
     ct_repeat_sessions = get_a_repeat_sessions(data, control_mdf, control_names)
+    print(f"Acortical repeat-A cohort (prior experience): {[s.name for s in ac_repeat_sessions]}")
 
     # Mask-A repeat metrics: only the Acortical arm reaches a panel (fig:bc_gen_supp).  The
     # Control arm still repeats Mask A and still gets a curve-fit input below (the
     # cross-genotype ratios need it), but no figure plots its per-traverse arrays.
-    for metric in ["duration", "turn error rate", "tile error rate", "corridor error rate"]:  # rate = per-step non-progress fraction
+    for metric in ["duration", "turn error rate", "corridor error rate"]:  # rate = per-step non-progress fraction
         metric_array = utils.extract_array([s.filter("traverse").get_bout_stats(unit=metric) for s in ac_repeat_sessions], size=n_rewards)
         utils.save_modular_data(f"Acortical Mask A repeat traverse {metric}", metric_array, save_dir, overwrite=overwrite)
     for metric in ["reward intervals", "sortie counts"]:
@@ -102,24 +128,59 @@ def main():
         ct_sessions = utils.get_session_list_from_df(data, ct_gen_df[ct_gen_df.Mask==mask])
         ct_bcd_session_list.append(ct_sessions)
 
-    # === Acortical Mask-D duration-fit cohort: the successful learners only ===
-    maskd_learners = count_df[count_df.Mask == "D"].Highly_rewarded_animal_list.values[0].split(", ")
+    # === Acortical Mask-D cohort: introduced to D after prior experience ===
+    def maskd_session_after_experience(animal):
+        """The Mask-D session analysed for `animal`: its first D session preceded by prior
+        experience that has >= 1 traverse, else its first D session preceded by experience
+        (an all-NaN row: the mouse was introduced to Mask D but never traversed it); None if no
+        D session follows experience."""
+        d_df = utils.get_animal_repeated_mask_df(acortical_mdf, animal, "D").reset_index(drop=True)
+        d_df = d_df[[has_prior_experience(r.Nickname, r.Session_idx) for r in d_df.itertuples()]]
+        if d_df.empty:
+            return None
+        sessions = utils.get_session_list_from_df(data, d_df)
+        return next((s for s in sessions if len(s.filter("traverse")) > 0), sessions[0])
+
+    # Cohort = count-df Mask-D Experienced list (>= 1 D session after prior experience), sorted.
+    maskd_cohort = sorted(count_df[count_df.Mask == "D"].Experienced_animal_list.values[0].split(", "))
+    ac_bcd_session_list[-1] = [maskd_session_after_experience(a) for a in maskd_cohort]
+    missing = [a for a, s in zip(maskd_cohort, ac_bcd_session_list[-1]) if s is None]
+    assert not missing, f"count df lists {missing} as Mask-D experienced but no first-in-day D session follows experience"
+    # Duration-fit / bottleneck cohort: the mice that traversed Mask D after experience.
+    ac_maskd_fit_sessions = [s for s in ac_bcd_session_list[-1] if len(s.filter("traverse")) > 0]
+    # guardrail: the session choice must agree with the count df's traversed-after-experience list
+    maskd_traversed = set(count_df[count_df.Mask == "D"].Experienced_traversed_animal_list.values[0].split(", "))
+    assert {s.name.split("_")[0] for s in ac_maskd_fit_sessions} == maskd_traversed, \
+        "Mask-D fit cohort disagrees with count df Experienced_traversed_animal_list"
+    print(f"Acortical Mask D cohort (prior experience): {[s.name for s in ac_bcd_session_list[-1]]}; "
+          f"traversed: {len(ac_maskd_fit_sessions)} of {len(ac_bcd_session_list[-1])}")
+    for mask, sessions in zip(["B", "C"], ac_bcd_session_list[:2]):
+        print(f"Acortical Mask {mask} cohort (prior experience): {[s.name for s in sessions]}")
+
+    # === Acortical first-journey forward bias on repeat A, B, C (fig:ac_bc_supp F) ===
+    # Same estimator and defaults as the First A curve ("Acortical A first journey forward
+    # bias", gen_acortical_learning.py), so the four curves are directly comparable. A session
+    # without a traverse has no first journey and drops out inside the estimator, so each
+    # curve's n is the with-traverse part of its cohort.
+    for label, sessions in (("Mask A repeat", ac_repeat_sessions),
+                            ("Mask B", ac_bcd_session_list[0]),
+                            ("Mask C", ac_bcd_session_list[1])):
+        beta_curve = utils.first_journey_forward_bias_curve(sessions)
+        utils.save_modular_data(f"Acortical {label} first journey forward bias", beta_curve,
+                                save_dir, overwrite=overwrite)
+        n_traversed = sum(len(s.filter("traverse")) > 0 for s in sessions)
+        print(f"Acortical {label} first-journey beta_hat: "
+              f"{np.nanmean(beta_curve[1]):.3f} mean over x ({n_traversed}/{len(sessions)} with a traverse)")
 
     def first_maskd_session_with_traverses(animal):
         """First Mask-D session for `animal` containing >=1 traverse (skips an empty first
-        exposure). Falls back to the first session if none has traverses -- should not happen for
-        a highly-rewarded learner."""
+        exposure), regardless of prior experience; falls back to the first session if none has
+        traverses. Used only by the entire-cohort tiles per corridor below (no criterion)."""
         sessions, _days = utils.get_animal_repeated_mask_sessions(data, acortical_mdf, animal=animal, mask_name="D")
         for s in sessions:
             if len(s.filter("traverse")) > 0:
                 return s
         return sessions[0]
-
-    # (a) Represent each learner by its first traverse-bearing Mask-D session in the shared cohort.
-    _learner_session = {a: first_maskd_session_with_traverses(a) for a in maskd_learners}
-    ac_bcd_session_list[-1] = [_learner_session.get(s.name.split("_")[0], s) for s in ac_bcd_session_list[-1]]
-    # (b) Learner-only cohort for the duration fit (all now have traverses -> n == the 5 learners).
-    ac_maskd_fit_sessions = [s for s in ac_bcd_session_list[-1] if s.name.split("_")[0] in maskd_learners]
 
     for gt, session_list in zip(["Acortical", "Sibling"], [ac_bcd_session_list, ct_bcd_session_list]):
         for mask, sessions in zip(["B", "C", "D"], session_list):
@@ -132,7 +193,7 @@ def main():
             if mask == "D":
                 metrics = ["duration"]
             elif gt == "Acortical":
-                metrics = ["duration", "turn error rate", "tile error rate", "corridor error rate"]
+                metrics = ["duration", "turn error rate", "corridor error rate"]
             else:
                 metrics = []
             for metric in metrics:
@@ -167,12 +228,24 @@ def main():
         choice_sessions = ac_maskd_fit_sessions if gt == "Acortical" else sessions
         bottleneck_choice = utils.extract_array([s.get_slice_stats(unit="bottleneck choice") for s in choice_sessions], size=n_rewards)
         utils.save_modular_data(f"{gt} Mask D goal transition array", bottleneck_choice, save_dir, overwrite=overwrite)
-        # tpc in the first two rewards
-        tpc_list = [s.slice_by_traverse_idx(None, 1).get_tiles_per_corridor() for s in sessions]
-        # Differentiate success and unsuccessful mouse:
+        # Tiles per corridor over the first journey (whole session if it has no traverse).
+        # The Acortical arm scores the ENTIRE Mask-D cohort -- every acortical mouse that met
+        # Mask D after another of Masks A-E, no learning criterion -- each by its first
+        # traverse-bearing Mask-D session (else its first), the rule the learners get above.
+        if gt == "Acortical":
+            ac_entire_df = utils.create_mask_learn_seq_df(
+                acortical_mdf, sorted(acortical_mdf.Animal.unique()), mask_list=["A", "B", "C", "D", "E"])
+            ac_entire_d = ac_entire_df[(ac_entire_df.Mask == "D") & (ac_entire_df.Mask_order > 0)]
+            tpc_sessions = [first_maskd_session_with_traverses(a) for a in ac_entire_d.Animal.unique()]
+            print(f"Number of acortical animals in the Mask D tiles-per-corridor cohort "
+                  f"(no criterion): {len(tpc_sessions)}")
+        else:
+            tpc_sessions = sessions
+        tpc_list = [s.slice_by_traverse_idx(None, 0).get_tiles_per_corridor() for s in tpc_sessions]
+        # Tag each acortical mouse with its learning label (1 = traversed Mask D, 0 = never did):
         if gt == "Acortical" and mask == "D":
-            learned_animals = count_df[count_df.Mask==mask].Highly_rewarded_animal_list.values[0].split(", ")
-            tpc_list =[(1, tpc) if s.name.split("_")[0] in learned_animals else (0, tpc) for tpc, s in zip(tpc_list, sessions)]
+            learned_animals = count_df[count_df.Mask==mask].Traversed_animal_list.values[0].split(", ")
+            tpc_list =[(1, tpc) if s.name.split("_")[0] in learned_animals else (0, tpc) for tpc, s in zip(tpc_list, tpc_sessions)]
         utils.save_modular_data(f"{gt} Mask D tiles per corridor", np.array(tpc_list), save_dir, overwrite=overwrite)
         # traverse fit:
         data_type = config.CURVE_FIT_SPECS[0][0]  # only fit duration
@@ -200,7 +273,7 @@ def main():
     # count first hour reward for mask O:
     print("Processing Mask E Supplementary data...")
     # acortical e
-    acortical_e_names = count_df[count_df.Mask=="E"].Highly_rewarded_animal_list.values[0].split(", ")
+    acortical_e_names = count_df[count_df.Mask=="E"].Traversed_animal_list.values[0].split(", ")
     e_sub_df = acortical_mdf[acortical_mdf.Animal.isin(acortical_e_names)]
     acortical_first_e = utils.get_first_learning_session(data, e_sub_df, mask_name="E", strict_first=True,)
     control_first_e = utils.get_first_learning_session(data, control_mdf, mask_name="E", strict_first=True,)

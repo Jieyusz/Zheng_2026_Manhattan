@@ -44,21 +44,22 @@ def ls_central_curve(bs, ds, x_grid):
     return exponential_func(x_grid, *popt)
 
 
-# Plot figure: three rows (schematic + relative-error ratio; turn-error curve fits; raster)
+# Plot figure: three rows (schematic + turn-error difference; turn-error curve fits; raster)
 FIG = plt.figure(layout="constrained", figsize=(fig_width, fig_height))
 gs0 = FIG.add_gridspec(3, 1, hspace=0.05, height_ratios=[0.9, 0.9, 1])
 
-# === Row 1: swap-maze schematic + relative-error ratio (post-first / pre-first) ===
+# === Row 1: swap-maze schematic + turn-error difference (first 10 post - last 10 pre) ===
 gs00 = gs0[0].subgridspec(1, 4, width_ratios=[1.2, 0.3, 1.2, 3.0], wspace=0.05)
 axes_a = [FIG.add_subplot(gs00[i]) for i in range(3)]
 plot_utils.plot_schematic_swap_maze(axes_a, add_text=False)
 ax_ratio = FIG.add_subplot(gs00[3])
 plot_utils.plot_relative_memory(
     [ax_ratio],
-    figure_data_dict["Wildtype swap turn error rate relative ratio"],
+    figure_data_dict["Wildtype swap turn error rate post-pre difference"],
     figure_data_dict["Wildtype swap turn error rate gap data points"],
     day_gaps=[(0, 1)], format_title=False,
-    colordict={d.capitalize(): color for d, color in directions}, ylabel="Relative error")
+    colordict={d.capitalize(): color for d, color in directions}, ylabel="Δ Turn error",
+    ylim=(-0.5, 0.5))
 
 # === Row 2: pre/post-swap turn error rate, outbound and homebound fit separately ===
 gs10 = gs0[1].subgridspec(1, 2, wspace=0.05)
@@ -109,11 +110,18 @@ ax_raster.set_ylim(bottom=0.3, top=len(pair_indices) + 0.3)
 ax_raster.set_yticks(np.arange(len(pair_indices)) + 1)
 ax_raster.set_ylabel("Mouse")
 ax_raster.set_xlabel("Time since swap (s)")
-ax_raster.set_xlim(-3000, 3000)
+RASTER_WINDOW_S = 3000  # +/- seconds around the swap
+ax_raster.set_xlim(-RASTER_WINDOW_S, RASTER_WINDOW_S)
+# Keep only rewards inside the window: padding the x edge must not half-reveal the next one.
+for sc in out_scatters + home_scatters:
+    xy = sc.get_offsets()
+    sc.set_offsets(xy[abs(xy[:, 0]) <= RASTER_WINDOW_S])
 ax_raster.legend(handles=[tuple(out_scatters), tuple(home_scatters), end_line, swap_line],
                  labels=["Out reward", "Home reward", "Session End", "Swap"], handler_map={tuple: HandlerTuple(ndivide=None)},
                  loc="lower left", bbox_to_anchor=(0, 1), ncol=4, fontsize=plot_utils.TICK_SIZE)
 
 # Format labels and save figure
 plot_utils.add_letter_labels(FIG, [(0.01, 0.99), (0.48, 0.99), (0.01, 0.71), (0.01, 0.41)])
+# Rewards right at the window edge: pad x so none is cut.
+plot_utils.pad_to_markers(ax_raster, "x")
 config.save_figure(FIG, "olfaction.pdf", save_path)

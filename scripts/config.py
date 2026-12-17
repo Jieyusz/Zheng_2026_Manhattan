@@ -31,6 +31,10 @@ MAZE_SIZE = 11  # grid dimension of one floor; all tile/corridor indices scale w
 # Canonical genotype order for the acortical-vs-control(-vs-wildtype) comparison plots.
 GENOTYPES = ["Acortical", "Sibling", "Wildtype"]
 
+# --- Mask sets ------------------------------------------------------------------------
+NAMED_MASKS = ["O", "E", "F", "A", "B", "C", "D"]  # every named mask in the study, presentation order
+MAIN_MASKS = ["A", "B", "C", "D"]  # main-figure masks
+
 # --- Merged control group -----------------------------------------------------------
 POOLED_CONTROL_KEY = "Control"     # figure_data key prefix for the pooled group
 POOLED_CONTROL_LABEL = "Control"   # display label; identical to the key by construction
@@ -129,6 +133,11 @@ ENDOTAXIS_LEARNING_PARAMETERS = (0.21, 0.2, 0.2, 0)
 ENDOTAXIS_MASK_A_GOAL_CORRIDOR = 9   # linear-track (Mask A) goal corridor index
 ENDOTAXIS_MASK_D_HOME_CORRIDOR = 4   # Mask D home corridor in the reduced 9x9 frame (outskirts removed)
 ENDOTAXIS_MASK_D_OUT_CORRIDOR = 13   # Mask D out/goal corridor in the reduced 9x9 frame
+# Seed of the memoryless random walk driving the fig:algo Mask-D endotaxis schematic (C-E).
+# Chosen so both journeys match the beta=0.5 expected first-passage times on the reduced
+# corridor graph (Home->Out 166.75, Out->Home 104.5 steps): this seed walks 169 + 103 steps
+# with 16 Home sorties. The walk depends on the display-order labelling of the graph.
+ENDOTAXIS_MASK_D_RANDOM_WALK_SEED = 5165
 
 
 def __getattr__(name):

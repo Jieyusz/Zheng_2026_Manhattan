@@ -7,7 +7,8 @@ landmark change resets turn learning, and stores the paired swap sessions.
 Saved keys
 ----------
 "Wildtype {condition} turn error rate {direction}"       : per-animal turn-error-rate arrays per condition and travel direction.
-"Wildtype swap turn error rate relative ratio" / "... gap data points" : pre/post swap ratio + per-animal points.
+"Wildtype swap turn error rate post-pre difference" / "... gap data points" : first 10 post-swap minus last 10
+                                                           pre-swap traverses + per-animal points.
 "Swap example {bout meta|manifest}"                      : per-bout scalars + session manifest for the
                                                            pre/post-swap sessions (.parquet); `pair_idx`
                                                            gives the shared raster row and `segment` is
@@ -79,32 +80,38 @@ def main():
             table = table.merge(swap_index, on="example", how="left")
         utils.save_modular_data(f"Swap example {suffix}", table, save_dir, overwrite=overwrite)
 
-    # === Swap turn-error relative ratio (post-first / pre-first), split by direction ===
-    n_first_traverses = 10
+    # === Swap turn-error post-pre difference (first 10 post-swap - last 10 pre-swap), by direction ===
+    n_window = 10
     swap_gap = (0, 1)
-    ratio_dict = {}
+    diff_dict = {}
     gap_points_dict = {}
     for direction, criterion in directions:
         rows = []
         for pre_session, post_session in zip(preswap_sessions, postswap_sessions):
             animal = pre_session.name.split("_")[0]
-            for day, session in [(0, pre_session), (1, post_session)]:
-                values = session.filter(criterion).get_bout_stats("turn error rate")[:n_first_traverses]
-                for bout, value in enumerate(values):
-                    rows.append((animal, day, bout + 1, value, "Wildtype"))
-        ratio_df = pd.DataFrame(rows, columns=["Animal", "Day", "Bout", "Value", "Genotype"])
-        observed_ratio, (low, high) = utils.relative_performance(ratio_df, n_iterations=1000, seed=args.seed)
-        ratio_dict[direction.capitalize()] = [(swap_gap, observed_ratio, low, high)]
-        session_means = ratio_df.groupby(["Animal", "Day"]).agg(
-            {"Value": "mean", "Genotype": "first"}).reset_index().rename(columns={"Value": "SessionMean"})
-        baseline_by_animal = ratio_df[ratio_df.Day == 0].groupby("Animal").agg(
-            {"Value": "mean"}).reset_index().rename(columns={"Value": "BaselineMean"})
-        session_means = session_means.merge(baseline_by_animal, on="Animal", how="left")
-        session_means["SessionRatio"] = session_means["SessionMean"] / session_means["BaselineMean"]
+            pre_values = pre_session.filter(criterion).get_bout_stats("turn error rate")[-n_window:]
+            post_values = post_session.filter(criterion).get_bout_stats("turn error rate")[:n_window]
+            if len(pre_values) == 0 or len(post_values) == 0:
+                # Paired animals only: a mouse that never traversed after the swap has no
+                # post value, and its pre values would bias the pre mean.
+                print(f"  {direction}: {animal} skipped (no traverses on one side of the swap)")
+                continue
+            # Estimator contract: Day 0 = pre rows, Day 1 = post rows
+            rows += [(animal, 0, value, "Wildtype") for value in pre_values]
+            rows += [(animal, 1, value, "Wildtype") for value in post_values]
+        diff_df = pd.DataFrame(rows, columns=["Animal", "Day", "Value", "Genotype"])
+        observed_diff, (low, high) = utils.post_pre_difference(diff_df, n_iterations=1000, seed=args.seed)
+        diff_dict[direction.capitalize()] = [(swap_gap, observed_diff, low, high)]
+        animal_means = diff_df.pivot_table(index="Animal", columns="Day", values="Value",
+                                           aggfunc="mean").rename(columns={0: "PreMean", 1: "PostMean"})
+        animal_means = animal_means.reset_index().rename_axis(columns=None)
+        animal_means["Day"] = 1
+        animal_means["SessionDiff"] = animal_means.PostMean - animal_means.PreMean
+        animal_means["Genotype"] = "Wildtype"
         gap_points_dict[direction.capitalize()] = [
-            (swap_gap, session_means[["Animal", "Day", "SessionMean", "BaselineMean", "SessionRatio", "Genotype"]])]
+            (swap_gap, animal_means[["Animal", "Day", "PreMean", "PostMean", "SessionDiff", "Genotype"]])]
 
-    utils.save_modular_data("Wildtype swap turn error rate relative ratio", ratio_dict, save_dir, overwrite=overwrite)
+    utils.save_modular_data("Wildtype swap turn error rate post-pre difference", diff_dict, save_dir, overwrite=overwrite)
     utils.save_modular_data("Wildtype swap turn error rate gap data points", gap_points_dict, save_dir, overwrite=overwrite)
 
 if __name__ == "__main__":

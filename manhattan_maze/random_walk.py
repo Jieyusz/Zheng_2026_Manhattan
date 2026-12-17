@@ -32,6 +32,10 @@ __all__ = [
     "reversal_forward_bias",
     "walker_metrics",
     "walker_error_rate",
+    "expected_error_rate",
+    "walker_choice_ratio",
+    "mask_d_bottleneck_null",
+    "simulate_traverse_similarity",
     "BETA_CHANCE",
     "BETA_OPTIMAL",
 ]
@@ -278,6 +282,88 @@ def expected_corridor_errors(adj, dist_to_goal, start, goal, beta=0.5):
     return float(np.mean(per_start))
 
 
+def expected_error_rate(adj, dist_to_goal, start, goal, beta=0.5):
+    """
+    Expected per-traverse error rate :math:`\\langle\\rho\\rangle(\\beta) = E[e/\\tau]`.
+
+    The mean over walks of each walk's own error rate (errors / steps), the walker
+    counterpart of the data's per-animal mean of per-traverse rates. It is *not*
+    :math:`\\mathcal{E}/\\bar{\\tau}` (a ratio of expectations): short walks have low rates
+    and long walks approach 1/2, and :math:`\\mathcal{E}/\\bar{\\tau}` weights each walk by
+    its length (Jensen gap, e.g. P10 at ``beta=1/2``: 0.400 here vs 36/81 = 0.444).
+
+    On a graph where every step changes the goal distance by exactly one (any bipartite
+    maze graph with graph-distance ``dist_to_goal``, which covers every corridor and tile
+    graph in this study), one walk of :math:`\\tau` steps from distance :math:`L` makes
+    :math:`(\\tau-L)/2` errors, so :math:`\\rho = \\tfrac12(1 - L/\\tau)` exactly and
+
+    .. math::
+        \\langle\\rho\\rangle = \\tfrac12\\bigl(1 - L\\,E[1/\\tau]\\bigr),\\qquad
+        E[1/\\tau] = \\int_0^1 E[x^{\\tau-1}]\\,dx
+                   = \\int_0^1 \\mathbf{s}^{\\top}(I - xQ)^{-1}\\mathbf{r}\\,dx,
+
+    with :math:`Q` the transient block of the edge-state chain, :math:`\\mathbf{r}` the
+    one-step absorption probabilities, and :math:`\\mathbf{s}` uniform over the edge states
+    entering ``start`` (the start convention of :func:`completion_time`). The same
+    :math:`1/\\nu = \\int_0^1 x^{\\nu-1}dx` device as :func:`walker_choice_ratio`.
+
+    Parameters
+    ----------
+    adj : np.ndarray, shape (n, n)
+        Symmetric maze adjacency matrix (corridor or tile graph).
+    dist_to_goal : np.ndarray, shape (n,)
+        Graph distance from every full-graph node to ``goal``. [step count]
+    start, goal : int
+        Start and goal node indices in the full graph. [node index]
+    beta : float, optional
+        Forward bias in ``(0, 1]``, dimensionless. Default 0.5 (memoryless walk).
+
+    Returns
+    -------
+    float
+        Expected per-traverse error rate in ``[0, 0.5)``, dimensionless.
+
+    Raises
+    ------
+    ValueError
+        If ``beta`` is outside ``(0, 1]``, ``start``/``goal`` is isolated, or some edge of
+        the start's component does not change ``dist_to_goal`` by exactly one (the
+        identity :math:`\\rho = \\tfrac12(1 - L/\\tau)` would not hold).
+    """
+    from scipy.integrate import quad
+
+    _check_beta(beta)
+    sub_adj, active = _active_subgraph(adj)
+    start_idx = _subgraph_index(active, start)
+    goal_idx = _subgraph_index(active, goal)
+    dist = np.asarray(dist_to_goal, dtype=float)[active]
+    rows, cols = np.nonzero(sub_adj)
+    if not np.all(np.abs(dist[rows] - dist[cols]) == 1):
+        raise ValueError("every step must change the goal distance by exactly one "
+                         "(bipartite graph with graph-distance dist_to_goal)")
+
+    trans_matrix, state_of, precursors, _successors, _edge = first_order_transition_matrix(
+        sub_adj, probability=beta
+    )
+    transition = trans_matrix.T  # row-stochastic: transition[a, b] = P(state a -> state b)
+    goal_states = sorted({int(state_of[goal_idx, p]) for p in precursors[goal_idx]})
+    transient = [s for s in range(transition.shape[0]) if s not in set(goal_states)]
+    pos = {state: row for row, state in enumerate(transient)}
+    q_sub = transition[np.ix_(transient, transient)]
+    absorb = transition[np.ix_(transient, goal_states)].sum(axis=1)
+    start_vec = np.zeros(len(transient))
+    for p in precursors[start_idx]:
+        start_vec[pos[int(state_of[start_idx, p])]] += 1.0 / len(precursors[start_idx])
+    eye = np.eye(len(transient))
+
+    def generating(x):  # E[x^(tau-1)] from the start distribution
+        return float(start_vec @ np.linalg.solve(eye - x * q_sub, absorb))
+
+    mean_inverse_tau, _err = quad(generating, 0.0, 1.0, limit=200, epsabs=1e-12, epsrel=1e-10)
+    length = dist[start_idx]
+    return float(max(0.0, 0.5 * (1.0 - length * mean_inverse_tau)))  # clip quadrature -0.0
+
+
 def effective_forward_bias(observed_error, adj, dist_to_goal, start, goal):
     """
     Invert the corridor-error curve to estimate a walker's effective forward bias.
@@ -376,7 +462,8 @@ def walker_metrics(mask, beta=0.5, unit="corridor"):
     -----
     Reference values (Home to Out): P10 (Mask A) — ``beta=1/2``: 81 steps / 36 errors,
     ``beta=1``: 9 steps / 0 errors; Mask D — ``beta=1/2``: 166.75 / 80.875,
-    ``beta=1``: 92.587 / 43.793. See :func:`walker_error_rate` for the per-step rate.
+    ``beta=1``: 92.587 / 43.793. See :func:`walker_error_rate` for the per-traverse rate (not
+    ``expected_errors / completion_time``).
     """
     if unit == "corridor":
         adj = mask.corridors_adj_mat
@@ -402,12 +489,14 @@ def walker_metrics(mask, beta=0.5, unit="corridor"):
 
 def walker_error_rate(mask, beta=BETA_CHANCE, unit="corridor"):
     """
-    Per-step graph error rate of a forward-biased walker: the panel's chance level.
+    Expected per-traverse graph error rate of a forward-biased walker: the panel's chance level.
 
-    The null the error-rate panels are read against:
-    :math:`\\rho(\\beta) = \\mathcal{E}(\\beta)/\\bar{\\tau}(\\beta)`, which on a bipartite
-    graph equals :math:`\\tfrac{1}{2}(1 - L/\\bar{\\tau}(\\beta))` (``sec:walker``). Same
-    per-step definition the data use (:func:`analysis.calculate_seq_error_rate`).
+    The null the error-rate panels are read against: the walker's mean over traverses of
+    each traverse's own error rate, :math:`\\langle\\rho\\rangle(\\beta) = E[e/\\tau]`
+    (:func:`expected_error_rate`). This matches what the panels plot -- the mean across
+    animals of per-traverse rates (:func:`analysis.calculate_seq_error_rate`) -- rather than
+    the ratio of expectations :math:`\\mathcal{E}/\\bar{\\tau}`, which weights each walk by
+    its length and overstates the null (Jensen gap; changed 2026-11-27).
 
     Parameters
     ----------
@@ -424,17 +513,264 @@ def walker_error_rate(mask, beta=BETA_CHANCE, unit="corridor"):
     Returns
     -------
     float
-        Error rate in ``[0, 0.5]``, dimensionless.
+        Error rate in ``[0, 0.5)``, dimensionless.
 
     Notes
     -----
-    Reference values at ``beta=1/2``, reproducing ``tab:walker`` and ``main.tex``:
-    corridor -- A/B/C 0.4444 (isomorphic P10 graphs, so identical), D 0.4850, E/F 0.3333;
-    tile -- A 0.4960, B 0.4961, C 0.4957, D 0.4975. Turn error rate is not a graph walk:
-    its chance level is exactly 0.5 for every mask.
+    Reference values at ``beta=1/2`` (Home to Out):
+    corridor -- A/B/C 0.4007 (isomorphic P10 graphs, so identical), D 0.4673, E/F 0.2397,
+    DT 0.3293; tile -- A 0.4921, B 0.4923, C 0.4918, D 0.4945. At ``beta=1``: corridor
+    A 0, D 0.4423. The superseded ratio-of-expectations values were corridor A 0.4444,
+    D 0.4850 (``beta=1``: 0.4730), tile A 0.4960, D 0.4975. Turn error rate is not a
+    graph walk: its chance level is exactly 0.5 for every mask.
     """
-    metrics = walker_metrics(mask, beta=beta, unit=unit)
-    return metrics["expected_errors"] / metrics["completion_time"]
+    if unit == "corridor":
+        adj = mask.corridors_adj_mat
+        dist_mat = np.asarray(mask.corridors_shortest_distance)
+        start, goal = mask.home_corridor, mask.out_corridor
+    elif unit == "tile":
+        adj = mask.tiles_adj_mat
+        dist_mat = np.asarray(mask.tiles_shortest_distances)
+        start, goal = mask.home_tile, mask.out_tile
+    else:
+        raise ValueError(f"unit must be 'corridor' or 'tile', got {unit!r}")
+    sub_adj, keep = _component_subgraph(adj, start)  # see walker_metrics
+    return expected_error_rate(sub_adj, dist_mat[goal, :][keep], _subgraph_index(keep, start),
+                               _subgraph_index(keep, goal), beta=beta)
+
+
+def walker_choice_ratio(adj, start, goal, gateway, target, beta=BETA_CHANCE):
+    """
+    Expected per-journey choice ratio at a gateway for a forward-biased walker.
+
+    The null for the bottleneck choice panels (``sec:bottleneck_null``). A journey is a
+    walk from ``start`` until it first reaches ``goal``; its choice ratio is the fraction
+    of the walker's exits from ``gateway`` that go into ``target``, counting every exit,
+    including retreats. The panel averages that ratio over journeys, excluding journeys
+    that never leave the gateway. This is not the
+    uniform ``1/deg(gateway)``: a journey's last gateway exit is forced (into the
+    bottleneck when the goal lies beyond it), and short journeys count as much as long
+    ones, so the per-journey mean exceeds the pooled ratio even for the memoryless walk.
+
+    The journey is described as a chain on gateway arrivals: first arrival from neighbor
+    ``j`` (``p_first``), exit to ``k`` given arrival from ``j`` (``C[k, j]``), then either
+    a return arrival from ``j'`` (``ret[j', k]``) or the goal (``end[k]``), all from one
+    absorbing solve. Using ``1/nu = int_0^1 x**(nu-1) dx`` over the number of exits ``nu``,
+
+    .. math:: \\bar R = \\int_0^1 \\big[g_\\star^\\top Z(x)\\,p + x\\,g^\\top Z(x) M_\\star
+              Z(x)\\,p\\big]\\,dx, \\qquad Z(x) = (I - xM)^{-1},
+
+    with ``M = ret @ C``, ``M_star = outer(ret[:, t], C[t])``, ``g = end @ C`` and
+    ``g_star = end[t] * C[t]``. When the goal is reachable only through ``target``,
+    ``g = g_star`` and this is ``eq:bottleneck_null``.
+
+    Parameters
+    ----------
+    adj : np.ndarray, shape (n, n)
+        Symmetric maze adjacency matrix. [corridor index 0-21]
+    start : int
+        Corridor the journey starts from (home corridor 5 for outbound). [node index]
+    goal : int
+        Corridor that ends the journey (out corridor 16 for outbound). [node index]
+    gateway : int
+        Corridor whose exits are scored (19 outbound, 12 homebound on Mask D). [node index]
+    target : int
+        Neighbor of ``gateway`` whose share of exits is reported (bottleneck 1). [node index]
+    beta : float, optional
+        Forward bias in ``(0, 1]``. Default :data:`BETA_CHANCE`, the memoryless walk.
+
+    Returns
+    -------
+    float
+        Expected choice ratio in ``[0, 1]``, conditional on the gateway being visited.
+
+    Raises
+    ------
+    ValueError
+        If ``beta`` is outside ``(0, 1]``, a node is isolated, ``gateway`` equals
+        ``start`` or ``goal``, or ``target`` is not a neighbor of ``gateway``.
+
+    Notes
+    -----
+    Mask D reference values (Home 5 to Out 16 at gateway 19; Out to Home at gateway 12;
+    target = bottleneck 1): ``beta=1/2`` gives 0.2998 outbound / 0.3233 homebound,
+    ``beta=1`` gives 0.3735 / 0.4456. The pooled ratio (total target exits / total exits)
+    is exactly ``1/deg(gateway) = 0.2`` at ``beta=1/2``.
+    """
+    from scipy.integrate import quad
+
+    _check_beta(beta)
+    sub_adj, keep = _component_subgraph(adj, start)
+    s, g, c, t = (_subgraph_index(keep, n) for n in (start, goal, gateway, target))
+    if c in (s, g):
+        raise ValueError("gateway must differ from start and goal")
+    B, node, prec, _, _ = first_order_transition_matrix(sub_adj, probability=beta)
+    nbrs = list(prec[c])
+    if t not in nbrs:
+        raise ValueError(f"target {target} is not a neighbor of gateway {gateway}")
+
+    arrive = [node[c, j] for j in nbrs]            # states j -> gateway
+    leave = [node[k, c] for k in nbrs]             # states gateway -> k
+    goal_in = [node[g, j] for j in prec[g]]        # states ... -> goal
+    absorbing = set(arrive) | set(goal_in)
+    trans = [q for q in range(B.shape[0]) if q not in absorbing]
+    col = {q: i for i, q in enumerate(trans)}
+    F = np.linalg.inv(np.eye(len(trans)) - B[np.ix_(trans, trans)])
+
+    def absorb(states, weights):
+        """Absorption probabilities (per gateway arrival, total goal) from a start mix."""
+        if len(states) == 1 and states[0] in goal_in:   # exit lands directly on the goal
+            return np.zeros(len(nbrs)), 1.0
+        v = np.zeros(len(trans))
+        v[[col[q] for q in states]] = weights
+        y = B[:, trans] @ (F @ v)
+        return y[arrive], y[goal_in].sum()
+
+    start_states = [node[s, j] for j in prec[s]]  # uniform over edges into start
+    p_first, _ = absorb(start_states, 1.0 / len(start_states))
+    C = B[np.ix_(leave, arrive)]                                  # C[k, j]
+    exits = [absorb([e], 1.0) for e in leave]
+    ret = np.array([r for r, _ in exits]).T                       # ret[j', k]
+    end = np.array([p for _, p in exits])                         # end[k]
+
+    kt = nbrs.index(t)
+    M = ret @ C
+    M_t = np.outer(ret[:, kt], C[kt])
+    g_all = end @ C
+    g_t = end[kt] * C[kt]
+    eye = np.eye(len(nbrs))
+
+    def integrand(x):
+        Z = np.linalg.inv(eye - x * M)
+        Zp = Z @ p_first
+        return g_t @ Zp + x * (g_all @ Z) @ (M_t @ Zp)
+
+    value, _ = quad(integrand, 0.0, 1.0, epsabs=1e-12, epsrel=1e-10, limit=200)
+    return float(value / p_first.sum())
+
+
+def mask_d_bottleneck_null(mask, outbound, beta=BETA_CHANCE):
+    """
+    Walker null for the Mask-D bottleneck-choice panels, one direction.
+
+    The single source of the dashed "Random" line under every bottleneck-choice curve
+    (mice and models alike): :func:`walker_choice_ratio` at the Mask-D gateway of the
+    journey direction (``MaskDSpec.out_node_set`` / ``home_node_set``), target = the
+    bottleneck. Every panel scores the same per-journey estimator (fraction of a journey's
+    gateway exits that enter the bottleneck, averaged over journeys), so they share this null.
+
+    Parameters
+    ----------
+    mask : manhattan_maze.mask.Mask
+        The Mask-D object (``figure_data["masks"]["D"]`` or a session's ``mask``); supplies
+        the corridor adjacency and the home/out corridors.
+    outbound : bool
+        True for Home->Out journeys (gateway 19), False for Out->Home (gateway 12).
+    beta : float, optional
+        Forward bias, default :data:`BETA_CHANCE` (memoryless walk).
+
+    Returns
+    -------
+    float
+        0.2998 outbound / 0.3233 homebound at ``beta=1/2``.
+    """
+    from manhattan_maze.mask_d import MaskDSpec
+
+    if mask.name != "D":
+        raise ValueError(f"bottleneck null is defined for Mask D only, got Mask {mask.name}")
+    spec = MaskDSpec()
+    gateway, bottleneck, _ = spec.out_node_set if outbound else spec.home_node_set
+    start, goal = ((mask.home_corridor, mask.out_corridor) if outbound
+                   else (mask.out_corridor, mask.home_corridor))
+    return walker_choice_ratio(mask.corridors_adj_mat, start, goal, gateway, bottleneck, beta=beta)
+
+
+def simulate_traverse_similarity(mask, beta=BETA_CHANCE, n_traverses=20000, n_pairs=100000,
+                                 seed=0):
+    """
+    Monte Carlo chance level of the adjusted-Jaccard traverse similarity (``sec:jaccard``).
+
+    Simulates the forward-biased walker on the corridor graph with the home and out ports
+    added as dead-end nodes (off ``mask.home_corridor`` and ``mask.out_corridor``). As in
+    the data, a bout ends whenever the walker enters a port, so a traverse is a
+    port-to-port bout: home to out (outbound) or out to home (homebound), with earlier
+    returns to the start port discarded as sorties. Each traverse becomes its set of
+    directed corridor transitions (port steps excluded), and pairs of independent
+    traverses are scored exactly as :func:`similarity.transition_vec_similarity` does,
+    with the mask's mandatory-transition correction.
+
+    Parameters
+    ----------
+    mask : Mask
+        Mask-like object exposing ``corridors_adj_mat``, ``home_corridor``,
+        ``out_corridor`` and ``n_guaranteed_transitions_for_adjusted_jaccard``.
+    beta : float, optional
+        Forward bias in ``(0, 1]``. Default :data:`BETA_CHANCE`, the memoryless walk.
+    n_traverses : int, optional
+        Traverses simulated per direction. Default 20000.
+    n_pairs : int, optional
+        Random traverse pairs averaged per comparison. Default 100000 (Monte Carlo SE
+        about 0.001 on Mask D).
+    seed : int, optional
+        Seed for ``np.random.default_rng``; the result is reproducible for a given seed.
+
+    Returns
+    -------
+    np.ndarray, shape (3,)
+        Mean adjusted Jaccard similarity for (outbound-outbound, homebound-homebound,
+        outbound vs reversed homebound), the order of ``J_OO, J_HH, J_OH'``.
+
+    Notes
+    -----
+    The three values are equal in expectation on any graph: a walker path's probability
+    depends only on the degrees of the corridors it passes and its number of reversals,
+    both unchanged by reversal, so a reversed homebound traverse is distributed as an
+    outbound one. Mask D reference (``beta=1/2``): 0.360; ``beta=1``: 0.226 (delta-method
+    theory 0.361 / 0.228).
+    The exact pooled ratio E|A&B|/E|A|B| (adjusted) is 0.378 and 0.249.
+    """
+    _check_beta(beta)
+    rng = np.random.default_rng(seed)
+    home, out = mask.home_corridor, mask.out_corridor
+    sub_adj, keep = _component_subgraph(mask.corridors_adj_mat, home)
+    n = len(keep)
+    adj = np.zeros((n + 2, n + 2))
+    adj[:n, :n] = sub_adj
+    hp, op = n, n + 1                                    # port nodes
+    h, o = _subgraph_index(keep, home), _subgraph_index(keep, out)
+    adj[hp, h] = adj[h, hp] = adj[op, o] = adj[o, op] = 1
+    B, node, _, _, pair = first_order_transition_matrix(adj, probability=beta)
+    succ = [np.flatnonzero(B[:, q]) for q in range(B.shape[0])]
+    cum = [np.cumsum(B[s, q]) for q, s in enumerate(succ)]
+    # corridor-step label of each state (None for steps into/out of a port)
+    label = [None if max(i, j) >= n else (int(keep[j]), int(keep[i])) for (i, j) in pair]
+
+    def traverse(start_state, goal_state, start_port_state):
+        steps, q = set(), start_state
+        while True:
+            q = succ[q][np.searchsorted(cum[q], rng.random() * cum[q][-1])]
+            if q == goal_state:
+                return frozenset(steps)
+            if q == start_port_state:                  # back in the start port: a sortie
+                steps, q = set(), start_state
+            elif label[q] is not None:
+                steps.add(label[q])
+
+    outbound = [traverse(node[h, hp], node[op, o], node[hp, h]) for _ in range(n_traverses)]
+    homebound = [traverse(node[o, op], node[hp, h], node[op, o]) for _ in range(n_traverses)]
+    reversed_home = [frozenset((b, a) for (a, b) in t) for t in homebound]
+
+    k = mask.n_guaranteed_transitions_for_adjusted_jaccard
+    i, j = rng.integers(n_traverses, size=(2, n_pairs))
+    distinct = i != j
+
+    def mean_jaccard(set_a, set_b, ia, ib):
+        return float(np.mean([(len(set_a[x] & set_b[y]) - k) / (len(set_a[x] | set_b[y]) - k)
+                              for x, y in zip(ia, ib)]))
+
+    return np.array([mean_jaccard(outbound, outbound, i[distinct], j[distinct]),
+                     mean_jaccard(homebound, homebound, i[distinct], j[distinct]),
+                     mean_jaccard(outbound, reversed_home, i, j)])
 
 
 def reversal_forward_bias(node_seq, degrees):
