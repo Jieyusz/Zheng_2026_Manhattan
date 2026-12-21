@@ -29,8 +29,7 @@ Saved keys
 "Acortical A genotype param ratios" / "Acortical generalization param ratios" / "Mask D genotype param ratios"
 "Control generalization genotype param ratios" : cross-genotype ratio tables (combined over metrics).
 The per-metric ratio tables are computed and logged but no longer cached -- every consumer
-reads the combined table.  All ratio tables share the tidy schema in docs/ratio_ci_method.md;
-see docs/data_contracts.md §12.
+reads the combined table.
 
 Run AFTER the producer scripts (they write the inputs) and BEFORE plotting.
 
@@ -282,7 +281,7 @@ def _ratio_row(num_df, den_df, param, param_names, param_bounds, t_late, require
     ``(out_param, est, lo, hi, sat_frac_num, sat_frac_den, mask_frac)`` for one
     pairwise parameter ratio num/den. The last three are diagnostics: the raw-param
     boundary-saturation fraction of each side and the fraction of paired ratio
-    iterations dropped as non-finite (see docs/ratio_ci_method.md).
+    iterations dropped as non-finite
     """
     a = _ratio_samples(num_df, param, param_names, param_bounds, t_late)
     b = _ratio_samples(den_df, param, param_names, param_bounds, t_late)

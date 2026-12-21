@@ -105,7 +105,7 @@ def analytic_rl_staircase(n_positions, n_traverses, chance=0.5, dead_end_last=Fa
     Row ``i`` at column ``t`` is ``chance`` iff ``i >= t`` (position not yet reached by the
     reward frontier), else ``0``. Column 0 (traverse 1) is ``chance`` for every position:
     no reward has been experienced, and unrewarded exploration teaches a model-free agent
-    nothing. See ``docs/rl_error_propagation.md`` Section 5 for the derivation.
+    nothing.
     """
     stair = np.array([[0.0 if i < t else chance for t in range(n_traverses)]
                       for i in range(n_positions)])

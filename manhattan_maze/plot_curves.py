@@ -428,10 +428,7 @@ def plot_level_error_array(ax, hole_data_array_dict, plot_scatter=False, plot_sh
     dropped) keeps the full colour mapping: ``cmap(k / n_colors)``.
     ``smooth_window`` applies a NaN-robust per-animal moving average before the
     mean. ``chance_level`` draws a dashed horizontal chance line (default 0.5);
-    pass ``None`` to omit it. Note the corridor rows DO take 0.5 here: this helper plots
-    error by POSITION, and a per-position corridor decision is a 50/50 toward/away choice.
-    That is a different quantity from the per-TRAVERSE corridor error rate, whose null is
-    the walker rate (0.44 on P10) -- see docs/rl_error_propagation.md section 6.
+    pass ``None`` to omit it.
     """
     keys = list(hole_data_array_dict.keys())
     n_colors = n_colors or len(keys)

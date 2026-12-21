@@ -10,8 +10,6 @@ Every test below is **two-sided** and **rank-based**. Because the tests operate 
 
 **Confidence intervals.** 95% percentile bootstrap, 10,000 resamples, seed 20260916. Animals/sessions are resampled with replacement; pairs are resampled jointly for the within-subject tests.
 
-Effect sizes for the bootstrap **ratio** claims (every "~N x" effect in Results) are a separate family and are documented in `docs/ratio_ci_method.md` and Methods `sec:exponential` / `sec:relative`; they are not repeated here. Cohort sizes per panel: `docs/panel_n_report.md`.
-
 ## Omnibus tests
 
 | Panel | Test | Statistic | df | N | p | Effect size [95% CI] | Also | Gate |

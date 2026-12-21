@@ -2,7 +2,7 @@
 
 This document describes every core data object in the pipeline: its required columns/fields,
 units, allowed values, and known failure modes. It is intended as a reference for refactoring,
-testing, and onboarding. **Do not change numerical behaviour without updating this document.**
+testing, and onboarding.
 
 ---
 
@@ -369,7 +369,7 @@ Derived at construction: `plot_corridor_order`, `corridor_index_order`,
 `shortest_path_corridor_order`, `corridor_order_operator_array`, and
 `corridor_color_indices_dict` (the per-group colour map used by the Mask-D figures).
 
-Consumed by `manhattan_maze/analysis.py` and by `scripts/plot_d_full.py`, `plot_d_motif.py`,
+Consumed by `manhattan_maze/analysis.py` and by `scripts/plot_d_full.py`, `plot_d_supp.py`,
 `plot_algorithm.py`, `gen_endotaxis.py`, `gen_ac_mem.py`, `defense_plots.py`, among others.
 Removing the outskirt corridors leaves the 18×18 corridor space used by
 `"Wildtype D corridor transition matrices"` (§12).
@@ -499,7 +499,7 @@ incorrect mask names and silently use wrong configurations.
 |---------|---------|
 | `"Change"` | Maze reconfiguration period (excluded from analysis) |
 | `"Configuration_N"` | Active session with mask index N (0-based). N must be sequential. |
-| `"Entry"` | Animal entry event; recorded but not used by current pipeline |
+| `"Entry"` | Experimenter entry event |
 
 ### `_get_session_timestamps` extraction rule
 
@@ -764,14 +764,18 @@ Examples:
 - `Wildtype two day duration bootstrap params.pkl` (raw per-iteration bootstrap parameter draws; written by `gen_wildtype_two_day_data.py`)
 - `Wildtype two day param ratios.parquet` (Day2/Day1 within-subject curve-derived ratio CIs, all metrics in one table) — the `param ratios` key name is retained for cache compatibility
 - `Wildtype D corridor transition matrices.npy` / `Wildtype D corridor adjacency.npy` (outskirt-removed 18×18 corridor space; written by `gen_endotaxis.py`)
+- `Mask D random walk corridor seq.npy` / `Mask D random walk learned signal Out.npy` / `Mask D random walk learned adjacency Out.npy` (seeded memoryless walk + endotaxis along it; written by `gen_endotaxis.py`, consumed by `plot_algorithm.py` C-E)
 
 The key string is used as a `dict` key in `figure_data_dict` after `load_all_figure_data`.
 
 **Plain-CSV side artifacts.** A few DataFrames are additionally mirrored to plain
 `.csv` for human inspection, alongside their canonical `save_modular_data` copy:
 `Acortical_learning_count_df.csv` (mirrors the `"Acortical learning count df"` frame;
-written by `gen_count_df.py` and read back by the acortical producers as the
-learning-count source). `Acortical_animal_learned_masks_df.csv` is CSV-*only*: it is read
+written by `gen_ac_full_group.py` and read back by the acortical producers as the
+learning-count source; traverse-based, 0 cutoff: `Traversed_animal_list` = animals with >= 1
+traverse in >= 1 session on the mask, `Long_term_animal_list` = > 1 such session).
+`Acortical_full_group_mask_outcome.csv` mirrors `"Acortical full group mask outcome"`, the
+per-(animal, mask) traversed/failed grouping reused by the acortical plots. `Acortical_animal_learned_masks_df.csv` is CSV-*only*: it is read
 by people (it is how the example animals in `defense_gen_four_masks.py` were chosen), so it
 has no `save_modular_data` twin. These `.csv` files are not loaded by
 `load_all_figure_data` (which keys off the `save_modular_data` names); they are
@@ -789,7 +793,8 @@ convenience exports.
 | `"* reward intervals"` | `(n_animals, n_rewards)` | `float64` | seconds (from `get_slice_stats`, not the per-session `reward_interval_seconds`) |
 | `"* first journey timing"` | `(n_animals, 2)` | `float64` | in-maze seconds, columns `[start→first bottleneck, last bottleneck exit→first reward]` (Mask D) |
 | `"* tiles per corridor"` | `(n_animals,)` | `float64` | scalar per animal |
-| `"* average traverse similarity"` | `(n_animals,)` | `float64` | modified Jaccard, [0, 1] |
+| `"* average traverse similarity"` | `(n_animals, 3)` | `float64` | modified Jaccard, [0, 1]; columns `[J_OO, J_HH, J_OH']` |
+| `"* traverse similarity walker null"` | `(3,)` | `float64` | chance modified Jaccard `[J_OO, J_HH, J_OH']` of the memoryless walker (`random_walk.simulate_traverse_similarity`, seeded) |
 
 ### Fitted curve tuple (`.pkl`)
 
@@ -814,7 +819,7 @@ convenience exports.
   for cache compatibility), one table covering both metrics, columns
   `[Metric, Parameter, Session, Mask, Ratio, CI_lower, CI_upper, sat_frac_num, sat_frac_den, mask_frac]`;
   the across-combinations summary row uses `Session = Mask = "all"`. The three diagnostic
-  columns are per-row saturation/masking fractions (see `docs/ratio_ci_method.md`):
+  columns are per-row saturation/masking fractions:
   `sat_frac_num`/`sat_frac_den` = fraction of the numerator/denominator's *raw* fit-parameter
   draws sitting on a bound (for the asymptote row this is the `X_infty` saturation that
   motivates using `X_late`; for the rate row the delta/epsilon at-bound fraction); `mask_frac`
@@ -839,6 +844,17 @@ convenience exports.
   (the same index space as the endotaxis schematic). **`"Wildtype D corridor adjacency"`** (`.npy`)
   is the matching `18×18` static corridor graph. Both consumed by `plot_d_full` / `plot_d_supp`
   via `utils.select_d_transition_dict` and `plot_utils.plot_corridor_transition_schematic`.
+- **`"Mask D random walk corridor seq"`** (`.npy`, int, shape `(T,)`): a seeded memoryless
+  (beta = 0.5) random walk on `"Wildtype D corridor adjacency"`, in the same display order
+  (Home = 0, Out = 17): one outbound journey to the first Out arrival, then one homebound
+  journey to the first return Home, sorties included (`endotaxis.random_walk_journeys`,
+  seed `config.ENDOTAXIS_MASK_D_RANDOM_WALK_SEED` = 5165: 169 + 103 steps, matching the
+  expected first-passage times 166.75 / 104.5). The walk a seed produces depends on the
+  node labelling, so it must stay in display order. **`"Mask D random walk learned signal
+  Out"`** (`.npy`, `(T, 18)`): log goal signal `log(min(s, 1) + 0.1)` after each step (Out
+  goal). **`"Mask D random walk learned adjacency Out"`** (`.npy`, `(T, 18, 18)`): learned map
+  after each step. All three feed fig:algo C-E (`plot_algorithm.py`). The mouse-trajectory
+  counterparts `"Wildtype D example ..."` are kept for `defense_plots.py`.
 - **`"Wildtype Mask D goal transition array"`** (`.npy`): shape `(n_animals, 20)`, the
   per-reward bottleneck goal-choice sequence (from `get_slice_stats(unit="bottleneck choice")`,
   NaN-padded to 20). **Distinct** from the corridor-transition matrices above — this is the
@@ -848,14 +864,12 @@ convenience exports.
   `gen_curve_fits.py` writes several more ratio tables that share the same tidy ratio-table schema
   (`Ratio, CI_lower, CI_upper` + the `sat_frac_*`/`mask_frac` diagnostics): `"* mask param ratios"`,
   `"Wildtype day21 mask BC param ratios"`, `"Mask D genotype param ratios"` and
-  `"Control generalization genotype param ratios"`. Their table→panel mapping is documented in
-  [`ratio_ci_method.md`](ratio_ci_method.md#table--panel-map) ("Table → panel map").
+  `"Control generalization genotype param ratios"`.
 
 ### Error-propagation and model-free-RL arrays
 
-Written by `gen_error_propagation.py`, consumed by `plot_error_propagation_supp.py`.
-These compare the per-position animal error against a model-free-RL null; full model and
-figure walk-through in [`rl_error_propagation.md`](rl_error_propagation.md).
+Written by `gen_error_propagation.py`, consumed by `plot_algorithm.py` (fig:algo F-G).
+These compare the per-position animal error against a model-free-RL null.
 
 - **`"Wildtype A corridor error by position"`** (`.pkl`): `dict`
   `{"n_pos": int, "n_animals": {dir: int}, "H-O": arr, "O-H": arr}` where each `arr` is
@@ -879,12 +893,17 @@ figure walk-through in [`rl_error_propagation.md`](rl_error_propagation.md).
 - **`"Mask D model comparison"`** (`.pkl`): `dict` with keys `"H-O"`, `"O-H"`, `"meta"`.
   Each direction dict holds `q_err` and `q_bn`, both `(n_seeds, L) = (20, 25)` `float64`:
   `q_err` is the self-play Q-learning **corridor-error rate** per traverse (mean over
-  `N_WALKS=300` readout rollouts, `error_type="rate"`), `q_bn` is `P(gateway → bottleneck)`
-  ∈ [0, 1] per traverse. `meta` carries the run scalars `L=25`, `BN_SIZE=10`, `n_seeds=20`,
-  `gamma=0.9`, `alpha=0.5`, `gateway={"H-O":19,"O-H":12}`, `bottleneck=1`, and `e_half`
-  (`{dir: float}`, the β=0.5 memoryless-null per-step error rate `E/(2E+L)` used as the
-  traverse-1 anchor for the parameter-free Endotaxis step computed inline in the plot).
-  Written by `gen_maskd_model_comparison.py`, consumed by `plot_algorithm.py` (fig:algo, Panels A–D).
+  `N_WALKS=300` readout rollouts, `error_type="rate"`), `q_bn` is the **per-journey bottleneck
+  choice ratio** ∈ [0, 1] per rewarded journey — the mouse estimator (fraction of a journey's
+  gateway exits that enter the bottleneck, `rl_model.journey_choice_ratio`), averaged over the
+  same 300 rollouts that score `q_err`. Its traverse-1 value is the walker null (~0.30/0.32,
+  asserted at generation), not the single-decision `1/deg = 0.2`. `meta` carries the run scalars
+  `L=25`, `BN_SIZE=10`, `n_seeds=20`, `gamma=0.9`, `alpha=0.5`, `gateway={"H-O":19,"O-H":12}`,
+  `bottleneck=1`, `e_half` (`{dir: float}`, the β=0.5 memoryless-null per-step error rate
+  `E/(2E+L)` used as the traverse-1 anchor for the parameter-free Endotaxis step computed inline
+  in the plot) and `bn_half` (`{dir: float}`, `random_walk.mask_d_bottleneck_null`: 0.2998 /
+  0.3233). Written by `gen_maskd_model_comparison.py`, consumed by `plot_algorithm.py`
+  (fig:algo, Panels A–B) and `defense_plots.py`.
 - **`"{Wildtype|Acortical|Control} A first journey forward bias"`** (`.npy`): `(3, 18)` `float64` —
   row 0 = normalized position along the merged pre-reward first journey, on a **closed** grid
   `np.linspace(0, 1, 18)` (so the extreme points are exactly the journey's start and end),
@@ -906,9 +925,17 @@ figure walk-through in [`rl_error_propagation.md`](rl_error_propagation.md).
   `random_walk.forward_bias_mle`).
   Cohorts differ by group and are *not* a common selection rule: Wildtype is Day-1 Mask-A BL6J
   intersected with the two-day animals (n=25, `gen_wildtype_two_day_data.py`); Acortical (n=4)
-  and Control (n=3) are the strict-first Mask-A learners (`gen_acortical_learning.py`).
-  Consumed by `plot_oa_supp.py` (Panel I, Wildtype only) and `plot_ac_oa_supp.py` (Panel I,
-  all three overlaid against the 0.5 null).
+  is the strict-first Mask-A clean learners (`gen_acortical_learning.py`); Control is the
+  **pooled** group (n=27 = 2 strict-first Sibling + the 25 Wildtype, `gen_acortical_learning.py`).
+  Consumed by `plot_oa_supp.py` (Panel I, Wildtype only), `plot_ac_oa_supp.py` (Panel I,
+  Acortical vs Control against the 0.5 null) and `plot_bc_gen_supp.py` (Panel F, Acortical as
+  the "First A" curve).
+- **`"Acortical {Mask A repeat|Mask B|Mask C} first journey forward bias"`** (`.npy`): `(3, 18)`
+  `float64`, same layout, estimator, defaults and NaN policy as the entry above. Cohorts are the
+  `gen_ac_generalization.py` prior-experience cohorts (repeat A = 2nd Mask-A session, B/C = first
+  session); sessions without a traverse drop out, so n = with-traverse count (7 / 5 / 7 of
+  10 / 5 / 9 attempted). Written by `gen_ac_generalization.py`, consumed by
+  `plot_bc_gen_supp.py` (Panel F, overlaid with the First A curve).
 - **`"Wildtype two day first journey forward bias"`** (`.parquet`): tidy frame, one row per
   (session, mask, grid point) — 13 cells × 18 points = **234 rows**. Columns: `Session`
   (`int`; 1 = Day 1, 2–5 = Day2-1…Day2-4, the same numbering as
@@ -921,11 +948,10 @@ figure walk-through in [`rl_error_propagation.md`](rl_error_propagation.md).
   (14 of 18 points populated per cell, x ≈ 0.118–0.882; adjacent points ~70% correlated). By
   construction the `Session == 1, Mask == "A"` rows **reproduce that `.npy` key exactly**, same
   cohort and same defaults, which is the cross-check on this table.
-  ⚠️ **The Day-2 rows are not a latent-learning readout.** "First journey" there means only
-  *before this session's first reward*; those animals already earned rewards on Day 1, so the
-  Day-2 curves measure how forward-biased an experienced animal is on re-entering a maze, not
-  reward-free structure learning. Only the Day-1 row supports the latent-learning reading.
-  Written by `gen_wildtype_two_day_data.py`, consumed by `scripts/defense_plots.py`
+  Consumed by `plot_day2_supp.py` (row H, one panel per Day-2 session) and `defense_plots.py`.
+  All manuscript forward-bias panels render through `plot_stats.plot_forward_bias_curve` +
+  `plot_stats.format_forward_bias_axes`.
+  Written by `gen_wildtype_two_day_data.py`, consumed by `scripts/extras/defense_plots.py`
   (slide `43_per_session_forward_bias`); not used by any manuscript figure.
 - **`"Overnight traverse example …"`** (`.parquet`, `tile steps` + `bout meta`): the Day-1-first /
   Day-1-late (10th / 21st) / Day-2.1-first traverses of each example animal, as flat tables

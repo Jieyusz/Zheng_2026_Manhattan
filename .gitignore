@@ -1,6 +1,7 @@
-﻿
+﻿data/trajectories/
 data/rewards/
 data/verified_room_status/
+data/manual_fixes/
 
 # PyCharm / JetBrains IDEs 
 .idea/ 
