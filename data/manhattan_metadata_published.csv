@@ -112,7 +112,7 @@ A3_a1,F,83,BL6J,C_large,Single_west,JH,"O, A",
 655_t2,M,89,HO,C_large,Single_west,JZ,D,
 655_t1,M,88,HO,C_large,Single_west,JZ,"A, C, B",
 655_a1,M,87,HO,C_large,Single_west,JZ,"O, A",First day locked in maze to trigger first reward
-589_a5,F,165,HO,C_large,Single_west,JZ,C,"Power outage, restarted video until storage was full "
+589_a5,F,166,HO,C_large,Single_west,JZ,C,"Power outage, restarted video until storage was full "
 589_a4,F,165,HO,C_large,Single_west,JZ,"O, D",
 589_a3,F,164,HO,C_large,Single_west,JZ,"O, D_flipped",Previous days were all learning O mask
 585_a5,F,111,HO,C_large,Single_west,JZ,"A, B",
@@ -154,8 +154,8 @@ A3_a1,F,83,BL6J,C_large,Single_west,JH,"O, A",
 074_t1,M,66,WT,E_small,Single_west,KS,"A, D",
 074_a1,M,65,WT,E_small,Single_west,KS,"O, E, A",post preprint v1 addition
 073_t3,M,68,HO,C_large,Single_west,KS,"D, A",removed last bout in D because the experimenter moved the mouse
-073_t2r,M,67,HO,C_large,Single_west,KS,D,
-073_t2b,M,67,HO,C_large,Single_west,KS,"E, F, D","Glitches in video recording in the small room in the third configuration, resumed but missed a few rewards between t2b and t2r"
+073_t2r,M,67,HO,C_large,Single_west,KS,D,"Recorded on the same day as 073_t2b, resuming its third configuration (Mask D) after the video glitch"
+073_t2b,M,67,HO,C_large,Single_west,KS,"E, F, D","Glitches in video recording in the small room in the third configuration, resumed but missed a few rewards between t2b and t2r. Recorded on the same day as 073_t2r"
 073_t1,M,66,HO,C_large,Single_west,KS,"O, E, A",Removed a very messy sortie in Mask A
 073_m4,M,109,HO,C_large,Single_west,KS,"D, A, C",
 073_m3,M,88,HO,C_large,Single_west,KS,"D, A, C",

@@ -1,7 +1,13 @@
-﻿data/trajectories/
+﻿# Always ignore
+data/dlc_tracking/
+
+# Unmask after publication
+data/trajectories/
 data/rewards/
 data/verified_room_status/
 data/manual_fixes/
+data/rois/
+
 
 # PyCharm / JetBrains IDEs 
 .idea/ 
