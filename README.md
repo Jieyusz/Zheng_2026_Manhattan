@@ -70,10 +70,15 @@ scripts/
                            #   generate_annotated_videos.py (library) + generate_supplementary_video_clips.py
                            #   (driver) + assemble_supplementary_videos.py + generate_ac_traverse_comparison.py
                            #   (acortical first-vs-late traverse clip); not part of the figure generation pipeline 
+  extras/                  # generate_cpf.py (driver) + cpf_segmentation.py (library): rebuild
+                           #   trajectories/raw/*cpf_df.pickle from trajectories/dlc_tracking/ + data/rois/ (head, 0.4)
 data/
   masks/                   # maze hole geometry (holes_*.npy)  [committed]
-  trajectories/raw/        # reduced cell-position trajectories (*cpf_df.pickle) [will be committed on publication]
-  trajectories/processed/  # cached segmented bouts (should be regenerated from raw trajectories)
+  trajectories/            # dlc_tracking/ -> extras/generate_cpf.py -> raw/ -> DataLoader -> processed/
+    dlc_tracking/          #   DeepLabCut tracking, one .h5 per published recording [local only] [will be available on publication]
+    raw/                   #   cell-per-frame trajectories (*cpf_df.pickle), written by generate_cpf.py  [will be committed on publication]
+    processed/             #   segmented, QC-fixed bouts cached by DataLoader (regenerated from raw/) [will be committed on publication]
+  rois/                    # per-session wall grids <nn>_wall_pos.npy (+ <nn>_ROI_dict.pickle, <nn>_exclude.npy)  [will be committed on publication]
   rewards/                 # reward (LED) event CSVs  [will be committed on publication]
   verified_room_status/    # per-session timestamps  [will be committed on publication]
   manual_fixes/            # manual QC fixes (JSON)  [will be committed on publication]
@@ -130,6 +135,72 @@ See [`docs/data_contracts.md`](docs/data_contracts.md) for the schema and units 
 data object that does ship.
 
 ## Regenerating the manuscript figures
+
+### Rebuilding trajectories from DLC tracking (optional, requires external data)
+
+Not needed to reproduce the figures: the committed `data/trajectories/raw/*cpf_df.pickle`
+files are the pipeline's input. Use this only to regenerate them from DeepLabCut output,
+or to add a new session. Data flow:
+
+```
+data/trajectories/dlc_tracking/  --extras/generate_cpf.py-->  data/trajectories/raw/
+                                 --DataLoader(force_reprocess=True)-->  data/trajectories/processed/
+```
+
+**Inputs**
+
+- **Tracking:** exactly one DLC export per recording in `data/trajectories/dlc_tracking/`
+  (gitignored, ~50 GB for the published sessions), `.h5` preferred (needs PyTables,
+  `tables` in `requirements.txt`) or `.csv`, named as DLC writes it, starting with the
+  session nickname: `<nn>_<YYYYMMDD>_<HHMMSS>_...DLC_....h5`. `_meta`/`_full` pickles
+  are ignored.
+- **ROIs:** per-nickname files in `data/rois/` (committed): `<nn>_wall_pos.npy`, plus
+  `<nn>_ROI_dict.pickle` for uncropped videos and, where DLC parks a false detection at a
+  fixed spot, `<nn>_exclude.npy`.
+- The segmentation convention is fixed for every session (head-centre keypoint,
+  likelihood threshold 0.4); see
+  [`scripts/extras/cpf_segmentation.py`](scripts/extras/cpf_segmentation.py).
+
+A new session also needs its row in `data/manhattan_metadata_published.csv` (plus reward
+and room-status files) before `DataLoader` will load it.
+
+**Step 1: tracking → raw cell-per-frame trajectories** (from `scripts/`):
+
+```shell
+cd scripts
+python extras/generate_cpf.py -j 8                 # every published nickname without a cpf yet, 8 in parallel
+python extras/generate_cpf.py -j 8 --force         # rebuild every published nickname
+python extras/generate_cpf.py 735_a1 T3_a1         # selected nicknames (new ones too)
+python extras/generate_cpf.py --out-dir /tmp/cpf   # trial run, leaves raw/ untouched
+```
+
+Sessions that already have a cpf in the output folder are skipped unless `--force`. The
+terminal prints one line per session tagged `SKIP` (cpf exists), `NEW` (generated),
+`MISSING` (no tracking export) or `ERROR`, then a summary listing what needs attention.
+Each generated session is written to `data/trajectories/raw/<YYMMDD>_<nn>[_cropped]_cpf_df.pickle`.
+`DataLoader` reads the newest-dated file per nickname, so the new file takes effect
+immediately. Before writing, each generated session is compared frame by frame with the cpf it
+replaces; review `data/trajectories/generate_cpf_report.csv` (gitignored) before
+committing the new raw files.
+
+**Step 2: raw → processed (segmented, QC-fixed) bouts.** The processed cache is only
+rebuilt when it is missing or when forced:
+
+```python
+from manhattan_maze import DataLoader
+data = DataLoader(data_dir='../data',
+                  metadata_filename='manhattan_metadata_published.csv',
+                  manual_fixes_path='manual_fixes/manual_fixes.json',
+                  force_reprocess=True,
+                  check_trajectories=True,
+                  automated_fixes=True)
+traj = data['735_a1']    # Trajectory object
+```
+
+This writes `data/trajectories/processed/<nn>.pickle` (gitignored) with the automated and
+manual fixes applied; see [`docs/usage.md`](docs/usage.md) for the arguments and the
+manual-fix schema. To push the change into the figures, rerun
+`python batch_generate_figure_data.py --overwrite` (next section).
 
 ### Regenerating the figure data (not available from this checkout)
 Run from the scripts/ directory (the scripts use import config and write to data/figure_data/):

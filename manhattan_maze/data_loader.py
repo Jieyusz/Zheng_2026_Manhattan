@@ -16,6 +16,23 @@ from manhattan_maze.trajectory import Trajectory
 MAZE_SIZE = 11
 
 
+def merge_manual_fixes(base, override):
+    """
+    Combine two manual-fixes mappings ``{nickname: [fix, ...]}``.
+
+    Each nickname present in ``override`` REPLACES ``base``'s entry wholesale
+    (an empty list therefore means "no manual fixes"); fixes are never mixed
+    within one nickname because indices only make sense against one
+    segmentation. Keys starting with ``"_"`` are notes, not nicknames, and are
+    skipped. ``base`` is not modified.
+    """
+    merged = dict(base)
+    for nn, fixes in override.items():
+        if not str(nn).startswith("_"):
+            merged[nn] = fixes
+    return merged
+
+
 class DataLoader:
     """
     A DataLoader is a class that loads data from the manhattan maze dataset.
@@ -74,6 +91,13 @@ class DataLoader:
             Remove Home-to-Maze cells before segmentation (standard processing).
         mask_size : int, default MAZE_SIZE (11)
             Maze grid dimension (11); drives all tile/corridor indices.
+        manual_fixes_override_path : str or None
+            Second fixes file, applied per nickname on top of ``manual_fixes_path``
+            (see :func:`merge_manual_fixes`). Used when a session's raw cpf is
+            regenerated: the entries in ``manual_fixes.json`` point at tile/bout
+            indices of the OLD segmentation, so they are replaced here rather
+            than edited in place (``manual_fixes.json`` is never modified). A
+            missing file is ignored.
         """
         self.data_dir = data_dir
         self.metadata_filename = metadata_filename
@@ -428,7 +452,6 @@ class DataLoader:
         # Check trajectory consistency
         print("Checking starting and ending coordinates...")
         bout_df_list = self._check_first_and_last_coords(bout_df_list)
-        bout_df_list = self._validate_bouts_alternate(bout_df_list, error_list)
         print("Validating coordinates...")
         bout_df_list = self._check_coords_valid(nn, bout_df_list) # call nn when masks matter
         bout_df_list = self._check_skipped_coords(bout_df_list)
@@ -438,6 +461,7 @@ class DataLoader:
         bout_df_list = self._check_long_last_coords(bout_df_list)
         bout_df_list = self._check_long_first_coords(bout_df_list)
         bout_df_list = self._apply_manual_coord_fixes(nn, bout_df_list) # this goes after all the fixing is completed
+        bout_df_list = self._validate_bouts_alternate(bout_df_list, error_list)
         self._validate_and_record_errors(nn, bout_df_list, error_list)
 
         if self.verbose:
@@ -1423,7 +1447,8 @@ class DataLoader:
         A bout starting at ``home_pos`` must follow a bout that ended at
         ``home_pos`` (and likewise for ``out_pos``); any mismatch is recorded in
         ``error_list`` for both the current and the previous bout. No bouts are
-        modified.
+        modified. Runs on the final bouts (after automated and manual fixes), so
+        recorded bout indices match the processed trajectory.
 
         Parameters
         ----------

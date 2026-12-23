@@ -5,5 +5,6 @@ matplotlib
 tqdm
 networkx
 pyarrow          # Parquet engine used by pandas for data/figure_data/*.parquet
+tables           # PyTables: pandas.read_hdf for DLC .h5 tracking (scripts/extras/generate_cpf.py)
 fastparquet      # Alternative Parquet engine (useful for some edge cases)
 pytest           # Test runner for tests/

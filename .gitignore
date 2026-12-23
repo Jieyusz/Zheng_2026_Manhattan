@@ -1,5 +1,9 @@
-﻿# Always ignore
-data/dlc_tracking/
+﻿# Always ignore: DeepLabCut tracking h5 (~50 GB) and the scripts/extras/generate_cpf.py run report
+data/trajectories/dlc_tracking/
+data/trajectories/generate_cpf_report.csv
+# archives for the public data record (unzip in place to restore the folders)
+data/trajectories/dlc_tracking.zip
+data/rois.zip
 
 # Unmask after publication
 data/trajectories/

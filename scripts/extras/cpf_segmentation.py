@@ -1,67 +1,38 @@
-"""Cell-per-frame (cpf) segmentation library: DeepLabCut tracking -> maze cell labels.
-
-PREPROCESSING ONLY. Not part of the figure pipeline. A cpf_df is the first
-discrete form of a session: one row per video frame, ``cell`` being either a
-maze tile ``"col-row"``, a named region (``"H"``, ``"HtM"``, ``"M"``), or
-``"low_likelihood"`` / ``"outside_ROIs"``. The published raw trajectories in
-``data/trajectories/raw/*cpf_df.pickle`` were produced by two generations of the
-``manhattan_g1`` preprocessing drivers. This module holds exact, vectorized
-re-implementations of both, so any published cpf can be rebuilt from its
-tracking CSV and the ROI files stored in ``data/rois/``:
-
-* ``"generate_cpf"`` (filenames ``YYMMDD_<nn>_cpf_df.pickle``): the original
-  ``preprocessing/Generate_cell_data.py`` + ``utils.generate_cpf``. Uses a
-  hand-drawn rectangle dictionary (``*_ROI_dict.pickle``; only keys containing
-  ``"M"`` or ``"H"`` are kept) and a wall grid (``*_maze_wall_pos.npy``).
-* ``"segment_cpf"`` (filenames ``YYMMDD_<nn>_cropped_cpf_df.pickle``):
-  ``preprocessing/New_segment_cells.py`` + ``utils.segment_cpf``, for cropped
-  videos. Uses only a wall grid (``<room>_<nn>_wall_pos.npy``).
-
-Both replicas are checked frame-for-frame against the original loop
-implementations (``build_roi_folder.py`` re-verifies every manifest row it can).
-Two quirks are deliberately reproduced:
-
-* A NaN likelihood is never ``< threshold``, so the frame is labelled from its
-  x, y. An all-NaN (DLC drop-out) row then fails every bounds test and becomes
-  ``"outside_ROIs"``, not ``"low_likelihood"``.
-* When a point falls inside several rectangles, the nearest-centre key is
-  returned by name, so even ``"M"`` stays ``"M"`` rather than becoming a tile.
-
-Which ROI, keypoint and likelihood threshold produced each published cpf is
-recorded per nickname in ``data/rois/roi_manifest.csv`` (written by
-``build_roi_folder.py``). :func:`generate_cpf_from_manifest` applies a row.
-
-This module contains no filesystem paths. Tracking CSVs are not distributed, so
-running it needs a local driver (``generate_cpf.py``). Running this file
-directly only prints a warning.
-"""
-
+import os
 import sys
 
 import numpy as np
 import pandas as pd
 
-# DLC CSV column triplets (x, y, likelihood) after the 3 header rows.
+# DLC CSV column triplets (x, y, likelihood) after the 3 header rows, and the same
+# keypoints by bodypart name in the .h5 export.
 KEYPOINT_COLUMNS = {"head": [10, 11, 12], "body": [22, 23, 24]}
+KEYPOINT_BODYPARTS = {"head": "headcenter", "body": "bodycenter"}
 OLD_ROI_KEY_FILTER = ("M", "H")  # Generate_cell_data.py kept keys containing either letter
 GENERATORS = ("generate_cpf", "segment_cpf")
 
 
 # --- I/O ----------------------------------------------------------------------
-def load_tracking(csv_path, keypoint="head"):
-    """Load one keypoint's ``(x, y, likelihood)`` columns from a DLC CSV as an (n, 3) float array.
+def load_tracking(path, keypoint="head"):
+    """Load one keypoint's ``(x, y, likelihood)`` from a DLC export as an (n, 3) float array.
 
-    ``float_precision="round_trip"`` parses exactly like ``np.genfromtxt``
-    (which the original drivers used), so wall-boundary ties resolve identically.
+    ``.h5`` (needs PyTables): the ``(scorer, bodyparts, coords)`` table, bodypart
+    ``KEYPOINT_BODYPARTS[keypoint]``. ``.csv``: columns ``KEYPOINT_COLUMNS[keypoint]``
+    after the 3 header rows, parsed with ``float_precision="round_trip"`` exactly like
+    ``np.genfromtxt`` (which the original drivers used), so wall-boundary ties resolve
+    identically.
     """
-    return pd.read_csv(csv_path, skiprows=3, header=None, usecols=KEYPOINT_COLUMNS[keypoint],
+    if str(path).endswith(".h5"):
+        df = pd.read_hdf(path)
+        part = df.xs(KEYPOINT_BODYPARTS[keypoint], axis=1, level="bodyparts")
+        return part.droplevel("scorer", axis=1)[["x", "y", "likelihood"]].to_numpy(float)
+    return pd.read_csv(path, skiprows=3, header=None, usecols=KEYPOINT_COLUMNS[keypoint],
                        float_precision="round_trip").to_numpy(float)
 
 
-def load_wall_positions(path, clip_negative=False):
+def load_wall_positions(path):
     """Load a ``(2, n_walls)`` wall grid (row 0 = vertical-wall x, row 1 = horizontal-wall y)."""
-    walls = np.load(path, allow_pickle=True)
-    return np.clip(walls, 0, None) if clip_negative else walls
+    return np.load(path, allow_pickle=True)
 
 
 def to_cpf_df(cells):
@@ -121,22 +92,79 @@ def generate_cpf(xyz, roi_dict, walls, likelihood_threshold):
     return cells
 
 
-# --- manifest-driven entry point --------------------------------------------------
-def segment_from_row(xyz, row, roi_dir):
-    """Label an already-loaded ``xyz`` array with the ROI/threshold of one manifest row."""
-    walls = load_wall_positions(f"{roi_dir}/{row['wall_positions']}", bool(row["clip_negative_walls"]))
-    thr = float(row["likelihood_threshold"])
-    if row["generator"] == "generate_cpf":
-        return generate_cpf(xyz, pd.read_pickle(f"{roi_dir}/{row['roi_dict']}"), walls, thr)
-    if row["generator"] == "segment_cpf":
-        return segment_cpf(xyz, walls, thr)
-    raise ValueError(f"unknown generator {row['generator']!r}; expected one of {GENERATORS}")
+# --- per-session parameters, looked up by nickname ---------------------------------
+DEFAULT_THRESHOLD = 0.4
+DEFAULT_KEYPOINT = "head"
 
 
-def generate_cpf_from_manifest(tracking_csv, row, roi_dir):
-    """Rebuild one session's cpf_df from its tracking CSV and its ``roi_manifest.csv`` row."""
-    xyz = load_tracking(tracking_csv, row["keypoint"])
-    return to_cpf_df(segment_from_row(xyz, row, roi_dir))
+def roi_paths(nn, roi_dir):
+    """``(wall_pos, roi_dict or None, exclude or None)`` file paths for ``nn`` in ``roi_dir``."""
+    walls = f"{roi_dir}/{nn}_wall_pos.npy"
+    optional = [f"{roi_dir}/{nn}_ROI_dict.pickle", f"{roi_dir}/{nn}_exclude.npy"]
+    return (walls, *(p if os.path.exists(p) else None for p in optional))
+
+
+def exclusion_mask(xyz, rects):
+    """Frames whose point lies inside any ``(x0, y0, x1, y1)`` rectangle (edges included).
+
+    Used for sessions where DLC parks a confident false detection at a fixed spot
+    while the mouse is out of view; those frames are labelled ``"low_likelihood"``.
+    """
+    x, y = np.asarray(xyz, float)[:, 0], np.asarray(xyz, float)[:, 1]
+    hit = np.zeros(len(x), bool)
+    for x0, y0, x1, y1 in np.atleast_2d(rects):
+        hit |= (x0 <= x) & (x <= x1) & (y0 <= y) & (y <= y1)
+    return hit
+
+
+def session_params(nn, roi_dir, keypoint=DEFAULT_KEYPOINT, likelihood_threshold=DEFAULT_THRESHOLD):
+    """Segmentation parameters for one session, from its nickname alone.
+
+    Parameters
+    ----------
+    nn : str
+        Experiment nickname.
+    roi_dir : str or Path
+        Folder holding ``<nn>_wall_pos.npy``, plus optionally ``<nn>_ROI_dict.pickle``
+        (``generate_cpf`` sessions, i.e. uncropped videos with home-cage rectangles) and
+        ``<nn>_exclude.npy`` (``(k, 4)`` rectangles ``x0, y0, x1, y1`` of parked false
+        detections, see :func:`exclusion_mask`).
+    keypoint, likelihood_threshold : optional
+        The repository convention (head, 0.4) unless overridden.
+
+    Returns
+    -------
+    dict
+        ``generator``, ``wall_positions``, ``roi_dict``, ``exclude``, ``keypoint``,
+        ``likelihood_threshold``.
+    """
+    walls, roi_dict, exclude = roi_paths(nn, roi_dir)
+    if not os.path.exists(walls):
+        raise FileNotFoundError(f"no wall grid for {nn}: {walls}")
+    return {"generator": "generate_cpf" if roi_dict else "segment_cpf",
+            "wall_positions": walls, "roi_dict": roi_dict, "exclude": exclude,
+            "keypoint": keypoint, "likelihood_threshold": float(likelihood_threshold)}
+
+
+def segment_session(xyz, params):
+    """Label an already-loaded ``xyz`` array with one session's :func:`session_params`."""
+    walls = load_wall_positions(params["wall_positions"])
+    thr = params["likelihood_threshold"]
+    if params["generator"] == "generate_cpf":
+        cells = generate_cpf(xyz, pd.read_pickle(params["roi_dict"]), walls, thr)
+    elif params["generator"] == "segment_cpf":
+        cells = segment_cpf(xyz, walls, thr)
+    else:
+        raise ValueError(f"unknown generator {params['generator']!r}; expected one of {GENERATORS}")
+    if params.get("exclude") is not None:
+        cells[exclusion_mask(xyz, np.load(params["exclude"]))] = "low_likelihood"
+    return cells
+
+
+def generate_cpf_for_session(tracking_file, params):
+    """Build one session's cpf_df from its tracking ``.h5``/``.csv`` and its :func:`session_params`."""
+    xyz = load_tracking(tracking_file, params["keypoint"])
+    return to_cpf_df(segment_session(xyz, params))
 
 
 def compare_cpf(cells, reference):
@@ -157,7 +185,7 @@ def compare_cpf(cells, reference):
 
 if __name__ == "__main__":
     print("cpf_segmentation.py is a library and cannot be run standalone.\n"
-          "Rebuilding a cpf needs DeepLabCut tracking CSVs, which are NOT shipped with this\n"
+          "Rebuilding a cpf needs DeepLabCut tracking (.h5/.csv), which is NOT shipped with this\n"
           "repository. Use the local driver extras/generate_cpf.py, which owns those paths.",
           file=sys.stderr)
     sys.exit(1)
